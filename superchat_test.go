@@ -61,12 +61,12 @@ func TestParseAmount(t *testing.T) {
 
 func TestToJPY(t *testing.T) {
 	// テスト用のレートをセットアップ
-	jpyRates = map[string]float64{
+	setJPYRates(t, map[string]float64{
 		"JPY": 1,
 		"USD": 150,
 		"EUR": 163,
 		"KRW": 0.11,
-	}
+	})
 
 	tests := []struct {
 		name    string
@@ -91,7 +91,7 @@ func TestToJPY(t *testing.T) {
 }
 
 func TestWarnUnknownCurrencies(t *testing.T) {
-	jpyRates = map[string]float64{"JPY": 1, "USD": 150}
+	setJPYRates(t, map[string]float64{"JPY": 1, "USD": 150})
 	superChats := []superChat{
 		{Currency: "USD", Amount: 10},
 		{Currency: "XYZ", Amount: 5},
@@ -115,7 +115,7 @@ func TestWarnUnknownCurrencies(t *testing.T) {
 }
 
 func TestWarnUnknownCurrencies_AllKnown(t *testing.T) {
-	jpyRates = map[string]float64{"JPY": 1, "USD": 150}
+	setJPYRates(t, map[string]float64{"JPY": 1, "USD": 150})
 	superChats := []superChat{
 		{Currency: "USD", Amount: 10},
 		{Currency: "JPY", Amount: 500},
