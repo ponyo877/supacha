@@ -43,6 +43,7 @@ func TestParseAmount(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			cur, amt, err := parseAmount(tt.input)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("parseAmount(%q) error = %v, wantErr %v", tt.input, err, tt.wantErr)
@@ -83,6 +84,7 @@ func TestToJPY(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := tt.sc.toJPY(rates)
 			if math.Abs(got-tt.wantJPY) > 0.01 {
 				t.Errorf("toJPY() = %f, want %f", got, tt.wantJPY)

@@ -86,9 +86,13 @@ func printSummary(w io.Writer, superChats []superChat, rates *ExchangeRates) {
 		}
 	}
 
+	hasNonUSD := false
 	currencies := make([]string, 0, len(totals))
 	for c := range totals {
 		currencies = append(currencies, c)
+		if c != "USD" {
+			hasNonUSD = true
+		}
 	}
 	sort.Strings(currencies)
 
@@ -118,17 +122,25 @@ func printSummary(w io.Writer, superChats []superChat, rates *ExchangeRates) {
 	totalUSD := totalJPY / usdRate
 
 	// Find non-USD currency with largest JPY-equivalent total.
-	// Ties are broken alphabetically for deterministic output.
-	var secondCurrency string
-	var secondJPY float64
+	type currencyTotal struct {
+		code   string
+		jpyVal float64
+	}
+	var candidates []currencyTotal
 	for c, jpyVal := range currencyJPY {
-		if c == "USD" {
-			continue
+		if c != "USD" && jpyVal > 0 {
+			candidates = append(candidates, currencyTotal{c, jpyVal})
 		}
-		if jpyVal > 0 && (jpyVal > secondJPY || (jpyVal == secondJPY && (secondCurrency == "" || c < secondCurrency))) {
-			secondJPY = jpyVal
-			secondCurrency = c
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].jpyVal != candidates[j].jpyVal {
+			return candidates[i].jpyVal > candidates[j].jpyVal
 		}
+		return candidates[i].code < candidates[j].code // alphabetical tie-break
+	})
+	var secondCurrency string
+	if len(candidates) > 0 {
+		secondCurrency = candidates[0].code
 	}
 
 	usdStr := formatAmount("USD", totalUSD)
@@ -150,11 +162,7 @@ func printSummary(w io.Writer, superChats []superChat, rates *ExchangeRates) {
 		fmt.Fprintf(w, "  * %d chats excluded from total (unknown currency)\n", unconvertedCount)
 	}
 
-	// Show disclaimer only when non-USD currencies exist (conversion was needed)
-	for c := range totals {
-		if c != "USD" {
-			fmt.Fprintln(w, "  * Exchange rates are approximate")
-			break
-		}
+	if hasNonUSD {
+		fmt.Fprintln(w, "  * Exchange rates are approximate")
 	}
 }

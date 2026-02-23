@@ -71,8 +71,9 @@ func init() {
 	symbolToCurrency = make(map[string]string, len(currencyDefs))
 	currencyToSymbol = make(map[string]string, len(currencyDefs))
 	for code, def := range currencyDefs {
-		// シンボルの重複は後勝ちでマップに入る。
-		// 重複検出は TestCurrencyDefsConsistency で行う。
+		if existing, ok := symbolToCurrency[def.Symbol]; ok {
+			panic(fmt.Sprintf("duplicate currency symbol %q: used by both %s and %s", def.Symbol, existing, code))
+		}
 		symbolToCurrency[def.Symbol] = code
 		currencyToSymbol[code] = def.Symbol
 	}
@@ -117,6 +118,8 @@ func fetchJPYRates(ctx context.Context, client *http.Client, date string) (*Exch
 	rates := make(map[string]float64, len(result.Rates)+1)
 	rates["JPY"] = 1
 	for code, rate := range result.Rates {
+		// rate == 0 は API の異常値として除外する。
+		// ゼロ除算を防ぎ、JPY レートの逆数計算を安全に行う。
 		if rate > 0 {
 			rates[code] = 1 / rate
 		}

@@ -31,6 +31,7 @@ func TestExtractVideoID(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got, err := extractVideoID(tt.input)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("extractVideoID(%q) error = %v, wantErr %v", tt.input, err, tt.wantErr)
@@ -45,38 +46,44 @@ func TestExtractVideoID(t *testing.T) {
 func TestExtractContinuation(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name    string
-		html    string
-		want    string
-		wantErr bool
+		name       string
+		html       string
+		want       string
+		wantMethod string
+		wantErr    bool
 	}{
 		{
 			"struct parse: realistic YouTube JSON structure",
 			`<script>var ytInitialData = {"contents":{"twoColumnWatchNextResults":{"conversationBar":{"liveChatRenderer":{"continuations":[{"reloadContinuationData":{"continuation":"struct_token"}}]}}}}};</script>`,
 			"struct_token",
+			"struct parse",
 			false,
 		},
 		{
 			"recursive parse: liveChatRenderer at unexpected depth",
 			`<script>var ytInitialData = {"other":{"nested":{"liveChatRenderer":{"continuations":[{"reloadContinuationData":{"continuation":"recursive_token"}}]}}}};</script>`,
 			"recursive_token",
+			"recursive search",
 			false,
 		},
 		{
 			"string search fallback: liveChatRenderer without valid JSON structure",
 			`<script>var ytInitialData = {"liveChatRenderer":{"foo":"bar","reloadContinuationData":{"continuation":"fallback_token"}}};</script>`,
 			"fallback_token",
+			"string search fallback",
 			false,
 		},
 		{
 			"string search fallback: no ytInitialData",
 			`"liveChatRenderer":{"foo":"bar","reloadContinuationData":{"continuation":"raw_token"}`,
 			"raw_token",
+			"string search fallback",
 			false,
 		},
 		{
 			"no live chat renderer",
 			`<script>var ytInitialData = {"videoRenderer":{"foo":"bar"}};</script>`,
+			"",
 			"",
 			true,
 		},
@@ -84,11 +91,13 @@ func TestExtractContinuation(t *testing.T) {
 			"liveChatRenderer but no continuations",
 			`<script>var ytInitialData = {"contents":{"twoColumnWatchNextResults":{"conversationBar":{"liveChatRenderer":{"header":{}}}}}};</script>`,
 			"",
+			"",
 			true,
 		},
 		{
 			"no continuation token in reloadContinuationData",
 			`<script>var ytInitialData = {"liveChatRenderer":{"reloadContinuationData":{"otherField":"value"}}};</script>`,
+			"",
 			"",
 			true,
 		},
@@ -96,18 +105,23 @@ func TestExtractContinuation(t *testing.T) {
 			"multiple continuations, picks reloadContinuationData",
 			`<script>var ytInitialData = {"contents":{"twoColumnWatchNextResults":{"conversationBar":{"liveChatRenderer":{"continuations":[{"invalidatedContinuationData":{"continuation":"wrong"}},{"reloadContinuationData":{"continuation":"correct_token"}}]}}}}};</script>`,
 			"correct_token",
+			"struct parse",
 			false,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := extractContinuation(tt.html)
+			t.Parallel()
+			got, method, err := extractContinuation(tt.html)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("extractContinuation() error = %v, wantErr %v", err, tt.wantErr)
 			}
 			if got != tt.want {
-				t.Errorf("extractContinuation() = %q, want %q", got, tt.want)
+				t.Errorf("extractContinuation() token = %q, want %q", got, tt.want)
+			}
+			if method != tt.wantMethod {
+				t.Errorf("extractContinuation() method = %q, want %q", method, tt.wantMethod)
 			}
 		})
 	}
@@ -173,6 +187,7 @@ func TestExtractYtInitialData(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got, err := extractYtInitialData(tt.html)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("extractYtInitialData() error = %v, wantErr %v", err, tt.wantErr)
@@ -219,6 +234,9 @@ ytcfg.set({"INNERTUBE_API_KEY":"test_api_key","INNERTUBE_CONTEXT":{"client":{"cl
 	if data.Continuation != "test_token" {
 		t.Errorf("Continuation = %q, want %q", data.Continuation, "test_token")
 	}
+	if data.ContinuationMethod != "struct parse" {
+		t.Errorf("ContinuationMethod = %q, want %q", data.ContinuationMethod, "struct parse")
+	}
 }
 
 func TestFetchInitialData_InvalidVideoID(t *testing.T) {
@@ -236,6 +254,7 @@ func TestFetchInitialData_InvalidVideoID(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			_, err := fetchInitialData(context.Background(), nil, tt.videoID)
 			if err == nil {
 				t.Fatalf("fetchInitialData(%q) expected error, got nil", tt.videoID)
@@ -279,6 +298,9 @@ func TestFetchInitialData_FallbackWithoutYtcfg(t *testing.T) {
 	}
 	if data.Continuation != "fb_token" {
 		t.Errorf("Continuation = %q, want %q", data.Continuation, "fb_token")
+	}
+	if data.ContinuationMethod != "struct parse" {
+		t.Errorf("ContinuationMethod = %q, want %q", data.ContinuationMethod, "struct parse")
 	}
 }
 
@@ -344,6 +366,7 @@ func TestExtractPublishDate(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := extractPublishDate(tt.html)
 			if got != tt.want {
 				t.Errorf("extractPublishDate() = %q, want %q", got, tt.want)
@@ -370,6 +393,7 @@ func TestFindJSONObjectEnd(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := findJSONObjectEnd(tt.s)
 			if got != tt.want {
 				t.Errorf("findJSONObjectEnd(%q) = %d, want %d", tt.s, got, tt.want)
@@ -404,6 +428,7 @@ func TestExtractYtcfgBlock(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := extractYtcfgBlock(tt.html)
 			if got != tt.want {
 				t.Errorf("extractYtcfgBlock() = %q, want %q", got, tt.want)
@@ -439,6 +464,7 @@ func TestExtractAPIKeyFromYtcfg(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := extractAPIKeyFromYtcfg(tt.html)
 			if got != tt.want {
 				t.Errorf("extractAPIKeyFromYtcfg() = %q, want %q", got, tt.want)
@@ -469,6 +495,7 @@ func TestExtractClientVersionFromYtcfg(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := extractClientVersionFromYtcfg(tt.html)
 			if got != tt.want {
 				t.Errorf("extractClientVersionFromYtcfg() = %q, want %q", got, tt.want)

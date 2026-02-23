@@ -242,6 +242,7 @@ func TestNextContinuation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := nextContinuation(tt.resp)
 			if got != tt.want {
 				t.Errorf("nextContinuation() = %q, want %q", got, tt.want)
@@ -288,6 +289,7 @@ func TestCountActions(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := countActions(tt.resp)
 			if got != tt.want {
 				t.Errorf("countActions() = %d, want %d", got, tt.want)
@@ -379,10 +381,7 @@ func TestFetchReplayPage_HTTPError(t *testing.T) {
 
 func TestBuildReplayURL(t *testing.T) {
 	t.Parallel()
-	got, err := buildReplayURL("test&key=injected")
-	if err != nil {
-		t.Fatalf("buildReplayURL() error = %v", err)
-	}
+	got := buildReplayURL("test&key=injected")
 	// key should be URL-encoded
 	if got == "" {
 		t.Fatal("buildReplayURL() returned empty string")
@@ -739,6 +738,42 @@ func TestDoReplayRequest_500NoRetry(t *testing.T) {
 	}
 	if rateLimited {
 		t.Error("expected rateLimited=false for 500")
+	}
+}
+
+func TestDoReplayRequest_502Retry(t *testing.T) {
+	t.Parallel()
+
+	_, retry, rateLimited, err := doReplayRequestWithServer(t, http.StatusBadGateway)
+	if err == nil {
+		t.Fatal("expected error for 502")
+	}
+	if !retry {
+		t.Error("expected retry=true for 502")
+	}
+	if rateLimited {
+		t.Error("expected rateLimited=false for 502")
+	}
+	if !strings.Contains(err.Error(), "502") {
+		t.Errorf("error should mention 502, got: %v", err)
+	}
+}
+
+func TestDoReplayRequest_503Retry(t *testing.T) {
+	t.Parallel()
+
+	_, retry, rateLimited, err := doReplayRequestWithServer(t, http.StatusServiceUnavailable)
+	if err == nil {
+		t.Fatal("expected error for 503")
+	}
+	if !retry {
+		t.Error("expected retry=true for 503")
+	}
+	if rateLimited {
+		t.Error("expected rateLimited=false for 503")
+	}
+	if !strings.Contains(err.Error(), "503") {
+		t.Errorf("error should mention 503, got: %v", err)
 	}
 }
 

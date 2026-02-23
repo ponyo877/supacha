@@ -47,8 +47,8 @@ func parseAmount(text string) (currency string, amount float64, err error) {
 	if !ok {
 		currency = sym
 	}
-	if amount == 0 {
-		return "", 0, fmt.Errorf("zero amount: %q", text)
+	if amount <= 0 {
+		return "", 0, fmt.Errorf("non-positive amount: %q", text)
 	}
 	return currency, amount, nil
 }

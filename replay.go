@@ -23,7 +23,9 @@ type adaptiveRateLimiter struct {
 }
 
 // onSuccess はリクエスト成功時にディレイを半減する。
-// currentDelay が 0 になったらそれ以上は減らさない。
+// 整数除算により最終的にゼロに収束し、遅延なしの状態に戻る。
+// これは意図的な設計: 連続成功はレートリミットが解消されたことを意味するため、
+// 最小遅延フロアは設けない。
 func (r *adaptiveRateLimiter) onSuccess() {
 	r.currentDelay /= 2
 }
@@ -89,10 +91,7 @@ func fetchAllSuperChats(ctx context.Context, client *http.Client, initial *initi
 }
 
 func fetchReplayPage(ctx context.Context, client *http.Client, apiKey, clientVersion, continuation string, limiter *adaptiveRateLimiter) (*replayResponse, string, error) {
-	apiURL, err := buildReplayURL(apiKey)
-	if err != nil {
-		return nil, "", fmt.Errorf("failed to build API URL: %w", err)
-	}
+	apiURL := buildReplayURL(apiKey)
 
 	body := replayRequest{
 		Context: replayContext{
@@ -152,28 +151,32 @@ func doReplayRequest(ctx context.Context, client *http.Client, apiURL string, js
 		return nil, true, true, fmt.Errorf("YouTube API returned HTTP %d", resp.StatusCode)
 	}
 
+	if resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable {
+		return nil, true, false, fmt.Errorf("YouTube API returned HTTP %d", resp.StatusCode)
+	}
+
 	if resp.StatusCode != http.StatusOK {
 		return nil, false, false, fmt.Errorf("YouTube API returned HTTP %d", resp.StatusCode)
 	}
 
 	var result replayResponse
-	dec := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize))
+	dec := json.NewDecoder(io.LimitReader(resp.Body, maxYouTubeResponseSize))
 	if err := dec.Decode(&result); err != nil {
 		return nil, false, false, fmt.Errorf("JSON parse error: %w", err)
 	}
 	return &result, false, false, nil
 }
 
-func buildReplayURL(apiKey string) (string, error) {
+func buildReplayURL(apiKey string) string {
 	u, err := url.Parse("https://www.youtube.com/youtubei/v1/live_chat/get_live_chat_replay")
 	if err != nil {
-		return "", err
+		panic("invalid hardcoded URL: " + err.Error())
 	}
 	q := u.Query()
 	q.Set("key", apiKey)
 	q.Set("prettyPrint", "false")
 	u.RawQuery = q.Encode()
-	return u.String(), nil
+	return u.String()
 }
 
 func nextContinuation(resp *replayResponse) string {

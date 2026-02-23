@@ -78,6 +78,16 @@ func isWide(r rune) bool {
 	return isEmoji(r)
 }
 
+// isEmoji は主要な Emoji 範囲のみをカバーする簡易判定。
+// 対象: Emoticons (U+1F300-U+1F9FF), Supplemental Symbols (U+1FA00-U+1FA6F),
+//
+//	Symbols Extended-A (U+1FA70-U+1FAFF)
+//
+// 非対象: Miscellaneous Symbols (U+2600-U+26FF), Dingbats (U+2700-U+27BF),
+//
+//	Variation Selectors, ZWJ シーケンス等
+//
+// ターミナル表示幅の近似が目的であり、完全な Emoji 判定ではない。
 func isEmoji(r rune) bool {
 	return (r >= 0x1f300 && r <= 0x1f9ff) ||
 		(r >= 0x1fa00 && r <= 0x1fa6f) ||

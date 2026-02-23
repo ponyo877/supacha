@@ -60,6 +60,7 @@ func TestFormatAmount(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := formatAmount(tt.currency, tt.amount)
 			if got != tt.want {
 				t.Errorf("formatAmount(%q, %f) = %q, want %q", tt.currency, tt.amount, got, tt.want)

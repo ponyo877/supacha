@@ -27,6 +27,7 @@ func TestFormatWithCommas(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := formatWithCommas(tt.n, tt.decimals)
 			if got != tt.want {
 				t.Errorf("formatWithCommas(%f, %d) = %q, want %q", tt.n, tt.decimals, got, tt.want)
@@ -53,6 +54,7 @@ func TestFormatOffset(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := formatOffset(tt.msec)
 			if got != tt.want {
 				t.Errorf("formatOffset(%d) = %q, want %q", tt.msec, got, tt.want)
@@ -89,6 +91,7 @@ func TestDisplayWidth(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := displayWidth(tt.input)
 			if got != tt.want {
 				t.Errorf("displayWidth(%q) = %d, want %d", tt.input, got, tt.want)
@@ -116,6 +119,7 @@ func TestTruncateToWidth(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := truncateToWidth(tt.input, tt.width)
 			if got != tt.want {
 				t.Errorf("truncateToWidth(%q, %d) = %q, want %q", tt.input, tt.width, got, tt.want)
@@ -140,6 +144,7 @@ func TestPadRight(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := padRight(tt.input, tt.width)
 			if got != tt.want {
 				t.Errorf("padRight(%q, %d) = %q, want %q", tt.input, tt.width, got, tt.want)
@@ -164,6 +169,7 @@ func TestPadLeft(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := padLeft(tt.input, tt.width)
 			if got != tt.want {
 				t.Errorf("padLeft(%q, %d) = %q, want %q", tt.input, tt.width, got, tt.want)
@@ -193,6 +199,7 @@ func TestIsWide(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := isWide(tt.r)
 			if got != tt.want {
 				t.Errorf("isWide(%q) = %v, want %v", tt.r, got, tt.want)

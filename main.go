@@ -42,6 +42,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	fmt.Fprintf(os.Stderr, "  (continuation: %s)\n", initial.ContinuationMethod)
 
 	rateDate := initial.PublishDate
 	if rateDate == "" {

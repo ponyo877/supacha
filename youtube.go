@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -14,7 +13,7 @@ import (
 
 const (
 	userAgent       = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-	maxResponseSize = 10 << 20 // 10MB
+	maxYouTubeResponseSize = 10 << 20 // 10MB
 )
 
 var (
@@ -27,10 +26,11 @@ var (
 )
 
 type initialData struct {
-	Continuation  string
-	APIKey        string
-	ClientVersion string
-	PublishDate   string // "YYYY-MM-DD" format; empty if not found
+	Continuation       string
+	ContinuationMethod string // どの手法で continuation を抽出したか
+	APIKey             string
+	ClientVersion      string
+	PublishDate        string // "YYYY-MM-DD" format; empty if not found
 }
 
 func extractVideoID(rawURL string) (string, error) {
@@ -45,34 +45,42 @@ func extractVideoID(rawURL string) (string, error) {
 	return "", fmt.Errorf("invalid YouTube URL: %s", rawURL)
 }
 
-func fetchInitialData(ctx context.Context, client *http.Client, videoID string) (*initialData, error) {
-	if !bareIDRegex.MatchString(videoID) {
-		return nil, fmt.Errorf("invalid video ID: %q", videoID)
-	}
+// fetchVideoPage は YouTube の動画ページの HTML を取得する。
+func fetchVideoPage(ctx context.Context, client *http.Client, videoID string) (string, error) {
 	url := fmt.Sprintf("https://www.youtube.com/watch?v=%s", videoID)
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept-Language", "ja")
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("YouTube returned HTTP %d", resp.StatusCode)
+		return "", fmt.Errorf("YouTube returned HTTP %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxYouTubeResponseSize))
+	if err != nil {
+		return "", err
+	}
+	return string(body), nil
+}
+
+func fetchInitialData(ctx context.Context, client *http.Client, videoID string) (*initialData, error) {
+	if !bareIDRegex.MatchString(videoID) {
+		return nil, fmt.Errorf("invalid video ID: %q", videoID)
+	}
+
+	html, err := fetchVideoPage(ctx, client, videoID)
 	if err != nil {
 		return nil, err
 	}
-	html := string(body)
-	body = nil // []byte をGC可能にしてメモリ使用を削減
 
 	apiKey := extractAPIKeyFromYtcfg(html)
 	if apiKey == "" {
@@ -84,7 +92,7 @@ func fetchInitialData(ctx context.Context, client *http.Client, videoID string) 
 		return nil, fmt.Errorf("client version not found")
 	}
 
-	continuation, err := extractContinuation(html)
+	continuation, contMethod, err := extractContinuation(html)
 	if err != nil {
 		return nil, err
 	}
@@ -92,10 +100,11 @@ func fetchInitialData(ctx context.Context, client *http.Client, videoID string) 
 	publishDate := extractPublishDate(html)
 
 	return &initialData{
-		Continuation:  continuation,
-		APIKey:        apiKey,
-		ClientVersion: clientVersion,
-		PublishDate:   publishDate,
+		Continuation:       continuation,
+		ContinuationMethod: contMethod,
+		APIKey:             apiKey,
+		ClientVersion:      clientVersion,
+		PublishDate:        publishDate,
 	}, nil
 }
 
@@ -120,31 +129,34 @@ type liveChatRendererJSON struct {
 
 // extractContinuation は HTML 内の ytInitialData JSON ブロックから continuation token を抽出する。
 // 1. 構造体パース → 2. 再帰的 liveChatRenderer 検索 → 3. 文字列検索フォールバック の順で試行する。
-func extractContinuation(html string) (string, error) {
-	jsonStr, err := extractYtInitialData(html)
-	if err != nil {
+// 戻り値の method はどの手法で抽出されたかを示す文字列。
+func extractContinuation(html string) (token string, method string, err error) {
+	jsonStr, jsonErr := extractYtInitialData(html)
+	if jsonErr != nil {
 		// ytInitialData が見つからない場合は文字列検索フォールバック
-		return extractContinuationByStringSearch(html)
+		t, e := extractContinuationByStringSearch(html)
+		if e != nil {
+			return "", "", e
+		}
+		return t, "string search fallback", nil
 	}
 
 	// 1. 構造体パース
-	if token := extractContinuationByStruct(jsonStr); token != "" {
-		fmt.Fprintln(os.Stderr, "  (continuation: struct parse)")
-		return token, nil
+	if t := extractContinuationByStruct(jsonStr); t != "" {
+		return t, "struct parse", nil
 	}
 
 	// 2. 再帰的 liveChatRenderer 検索
-	if token := extractContinuationByRecursive(jsonStr); token != "" {
-		fmt.Fprintln(os.Stderr, "  (continuation: recursive search)")
-		return token, nil
+	if t := extractContinuationByRecursive(jsonStr); t != "" {
+		return t, "recursive search", nil
 	}
 
 	// 3. 文字列検索フォールバック
-	token, err := extractContinuationByStringSearch(jsonStr)
-	if err == nil {
-		fmt.Fprintln(os.Stderr, "  (continuation: string search fallback)")
+	t, e := extractContinuationByStringSearch(jsonStr)
+	if e != nil {
+		return "", "", e
 	}
-	return token, err
+	return t, "string search fallback", nil
 }
 
 // extractContinuationByStruct は既知の構造体でパースして continuation を取得する。
@@ -289,6 +301,9 @@ func extractYtInitialData(html string) (string, error) {
 
 // findJSONObjectEnd は '{' で始まる文字列の中で、対応する '}' の位置+1を返す。
 // JSON 文字列内のブレースはカウントしない。見つからない場合は -1 を返す。
+// この関数はバイト単位で走査するが、UTF-8 の設計上 ASCII 範囲 (0x00-0x7F) のバイトは
+// マルチバイトシーケンスの後続バイト (0x80-0xBF) に現れないため、
+// '"', '{', '}', '\\' の検出は安全である。
 func findJSONObjectEnd(s string) int {
 	depth := 0
 	inString := false
