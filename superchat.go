@@ -12,9 +12,10 @@ import (
 // Note: \d は Go の regexp では ASCII 数字 (0-9) のみにマッチする。
 // 全角数字 (０-９) やアラビア数字 (٠-٩) は通貨シンボル部分に誤認される可能性があるが、
 // YouTube Super Chat の金額は常に ASCII 数字を使用するため問題にならない。
+// YouTube Super Chat の金額フォーマットを前提とし、カンマ位置の厳密な検証は行わない。
 var (
-	prefixAmountRegex = regexp.MustCompile(`^([^\d\s,.\-]+)\s*([\d,]+\.?\d*)$`)
-	suffixAmountRegex = regexp.MustCompile(`^([\d,]+\.?\d*)\s*([^\d\s,.\-]+)$`)
+	prefixAmountRegex = regexp.MustCompile(`^([^\d\s,.\-]+)\s*([\d,]+(?:\.\d+)?)$`)
+	suffixAmountRegex = regexp.MustCompile(`^([\d,]+(?:\.\d+)?)\s*([^\d\s,.\-]+)$`)
 )
 
 // superChat はスーパーチャット1件を表す。

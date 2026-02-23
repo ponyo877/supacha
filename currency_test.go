@@ -68,6 +68,26 @@ func TestFormatAmount(t *testing.T) {
 	}
 }
 
+func TestNewExchangeRates_DefensiveCopy(t *testing.T) {
+	t.Parallel()
+	original := map[string]float64{"JPY": 1, "USD": 150}
+	rates := NewExchangeRates(original)
+
+	// 元のマップを変更しても ExchangeRates に影響しないことを確認
+	original["USD"] = 999
+	original["EUR"] = 160
+
+	gotUSD, ok := rates.GetJPYRate("USD")
+	if !ok || gotUSD != 150 {
+		t.Errorf("GetJPYRate(USD) = %f, %v; want 150, true (original map mutation should not affect ExchangeRates)", gotUSD, ok)
+	}
+
+	_, ok = rates.GetJPYRate("EUR")
+	if ok {
+		t.Error("GetJPYRate(EUR) should return false (EUR was added after construction)")
+	}
+}
+
 func TestFetchJPYRates(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

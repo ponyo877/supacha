@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -45,6 +46,9 @@ func extractVideoID(rawURL string) (string, error) {
 }
 
 func fetchInitialData(ctx context.Context, client *http.Client, videoID string) (*initialData, error) {
+	if !bareIDRegex.MatchString(videoID) {
+		return nil, fmt.Errorf("invalid video ID: %q", videoID)
+	}
 	url := fmt.Sprintf("https://www.youtube.com/watch?v=%s", videoID)
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
@@ -68,6 +72,7 @@ func fetchInitialData(ctx context.Context, client *http.Client, videoID string) 
 		return nil, err
 	}
 	html := string(body)
+	body = nil // []byte をGC可能にしてメモリ使用を削減
 
 	apiKey := extractAPIKeyFromYtcfg(html)
 	if apiKey == "" {
@@ -124,16 +129,22 @@ func extractContinuation(html string) (string, error) {
 
 	// 1. 構造体パース
 	if token := extractContinuationByStruct(jsonStr); token != "" {
+		fmt.Fprintln(os.Stderr, "  (continuation: struct parse)")
 		return token, nil
 	}
 
 	// 2. 再帰的 liveChatRenderer 検索
 	if token := extractContinuationByRecursive(jsonStr); token != "" {
+		fmt.Fprintln(os.Stderr, "  (continuation: recursive search)")
 		return token, nil
 	}
 
 	// 3. 文字列検索フォールバック
-	return extractContinuationByStringSearch(jsonStr)
+	token, err := extractContinuationByStringSearch(jsonStr)
+	if err == nil {
+		fmt.Fprintln(os.Stderr, "  (continuation: string search fallback)")
+	}
+	return token, err
 }
 
 // extractContinuationByStruct は既知の構造体でパースして continuation を取得する。

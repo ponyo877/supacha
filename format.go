@@ -5,11 +5,16 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"golang.org/x/text/width"
 )
 
 func formatOffset(msec int64) string {
 	if msec == math.MinInt64 {
-		msec++ // -math.MinInt64 はオーバーフローするため1加算して回避 (1ms の誤差)
+		// math.MinInt64 は符号反転時にオーバーフローする唯一の値。
+		// チャットオフセットとして実際に発生することはないが、
+		// 防御的に 1 を加算して安全に処理する（最大 1ms の誤差）。
+		msec++
 	}
 	if msec < 0 {
 		return "-" + formatOffset(-msec)
@@ -65,19 +70,16 @@ func displayWidth(s string) int {
 }
 
 func isWide(r rune) bool {
-	return (r >= 0x1100 && r <= 0x115f) ||
-		r == 0x2329 || r == 0x232a ||
-		(r >= 0x2e80 && r <= 0x303e) ||
-		(r >= 0x3040 && r <= 0x33bf) ||
-		(r >= 0x3400 && r <= 0x4dbf) ||
-		(r >= 0x4e00 && r <= 0xa4cf) ||
-		(r >= 0xac00 && r <= 0xd7a3) ||
-		(r >= 0xf900 && r <= 0xfaff) ||
-		(r >= 0xfe10 && r <= 0xfe6f) ||
-		(r >= 0xff01 && r <= 0xff60) ||
-		(r >= 0xffe0 && r <= 0xffe6) ||
-		(r >= 0x20000 && r <= 0x2fa1f) ||
-		(r >= 0x1f300 && r <= 0x1f9ff) ||
+	p := width.LookupRune(r).Kind()
+	if p == width.EastAsianWide || p == width.EastAsianFullwidth {
+		return true
+	}
+	// エモジは多くのターミナルで全角表示される
+	return isEmoji(r)
+}
+
+func isEmoji(r rune) bool {
+	return (r >= 0x1f300 && r <= 0x1f9ff) ||
 		(r >= 0x1fa00 && r <= 0x1fa6f) ||
 		(r >= 0x1fa70 && r <= 0x1faff)
 }

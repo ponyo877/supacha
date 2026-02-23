@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -217,6 +218,32 @@ ytcfg.set({"INNERTUBE_API_KEY":"test_api_key","INNERTUBE_CONTEXT":{"client":{"cl
 	}
 	if data.Continuation != "test_token" {
 		t.Errorf("Continuation = %q, want %q", data.Continuation, "test_token")
+	}
+}
+
+func TestFetchInitialData_InvalidVideoID(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		videoID string
+	}{
+		{"too short", "abc"},
+		{"too long", "abcdefghijklm"},
+		{"empty", ""},
+		{"contains space", "abc def ghij"},
+		{"special chars", "abc!@#$%^&()"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := fetchInitialData(context.Background(), nil, tt.videoID)
+			if err == nil {
+				t.Fatalf("fetchInitialData(%q) expected error, got nil", tt.videoID)
+			}
+			if !strings.Contains(err.Error(), "invalid video ID") {
+				t.Errorf("fetchInitialData(%q) error = %v, want 'invalid video ID'", tt.videoID, err)
+			}
+		})
 	}
 }
 

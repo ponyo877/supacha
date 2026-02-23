@@ -47,8 +47,13 @@ type ExchangeRates struct {
 }
 
 // NewExchangeRates は指定されたレートマップから ExchangeRates を生成する。
+// 呼び出し元のマップ変更による影響を防ぐため、防御的コピーを行う。
 func NewExchangeRates(rates map[string]float64) *ExchangeRates {
-	return &ExchangeRates{rates: rates}
+	copied := make(map[string]float64, len(rates))
+	for k, v := range rates {
+		copied[k] = v
+	}
+	return &ExchangeRates{rates: copied}
 }
 
 // DefaultExchangeRates は JPY=1 のみを持つデフォルトレートを返す。
@@ -66,10 +71,8 @@ func init() {
 	symbolToCurrency = make(map[string]string, len(currencyDefs))
 	currencyToSymbol = make(map[string]string, len(currencyDefs))
 	for code, def := range currencyDefs {
-		// シンボルの重複を検出する(将来の通貨追加時に安全に失敗させる)
-		if existing, ok := symbolToCurrency[def.Symbol]; ok {
-			panic(fmt.Sprintf("duplicate currency symbol %q: %s and %s", def.Symbol, existing, code))
-		}
+		// シンボルの重複は後勝ちでマップに入る。
+		// 重複検出は TestCurrencyDefsConsistency で行う。
 		symbolToCurrency[def.Symbol] = code
 		currencyToSymbol[code] = def.Symbol
 	}

@@ -125,7 +125,7 @@ func printSummary(w io.Writer, superChats []superChat, rates *ExchangeRates) {
 		if c == "USD" {
 			continue
 		}
-		if jpyVal > secondJPY || (jpyVal == secondJPY && (secondCurrency == "" || c < secondCurrency)) {
+		if jpyVal > 0 && (jpyVal > secondJPY || (jpyVal == secondJPY && (secondCurrency == "" || c < secondCurrency))) {
 			secondJPY = jpyVal
 			secondCurrency = c
 		}

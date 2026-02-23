@@ -14,6 +14,8 @@ import (
 
 const maxAttempts = 4
 
+// adaptiveRateLimiter はレートリミット検出時にバックオフを調整するリミッター。
+// このタイプは並行安全ではなく、単一ゴルーチンからのみ使用すること。
 type adaptiveRateLimiter struct {
 	currentDelay time.Duration
 	baseDelay    time.Duration // initial backoff on first 429 (e.g. 500ms)
@@ -109,17 +111,17 @@ func fetchReplayPage(ctx context.Context, client *http.Client, apiKey, clientVer
 	var lastErr error
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		if attempt > 0 {
-			// リトライ時は adaptiveRateLimiter のバックオフを使用する。
-			// 429 以外の一時エラーでもバックオフを増加させて統一的に管理する。
-			limiter.onRateLimited()
 			if err := limiter.wait(ctx); err != nil {
 				return nil, "", err
 			}
 		}
-		replay, retry, err := doReplayRequest(ctx, client, apiURL, jsonBody)
+		replay, retry, rateLimited, err := doReplayRequest(ctx, client, apiURL, jsonBody)
 		if err != nil {
 			lastErr = err
 			if retry {
+				if rateLimited {
+					limiter.onRateLimited()
+				}
 				continue
 			}
 			return nil, "", err
@@ -132,34 +134,34 @@ func fetchReplayPage(ctx context.Context, client *http.Client, apiKey, clientVer
 	return nil, "", fmt.Errorf("failed after %d attempts: %w", maxAttempts, lastErr)
 }
 
-func doReplayRequest(ctx context.Context, client *http.Client, apiURL string, jsonBody []byte) (replay *replayResponse, retry bool, err error) {
+func doReplayRequest(ctx context.Context, client *http.Client, apiURL string, jsonBody []byte) (replay *replayResponse, retry bool, rateLimited bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, "POST", apiURL, bytes.NewReader(jsonBody))
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", userAgent)
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, true, err
+		return nil, true, false, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusTooManyRequests {
-		return nil, true, fmt.Errorf("YouTube API returned HTTP %d", resp.StatusCode)
+		return nil, true, true, fmt.Errorf("YouTube API returned HTTP %d", resp.StatusCode)
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, false, fmt.Errorf("YouTube API returned HTTP %d", resp.StatusCode)
+		return nil, false, false, fmt.Errorf("YouTube API returned HTTP %d", resp.StatusCode)
 	}
 
 	var result replayResponse
 	dec := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize))
 	if err := dec.Decode(&result); err != nil {
-		return nil, false, fmt.Errorf("JSON parse error: %w", err)
+		return nil, false, false, fmt.Errorf("JSON parse error: %w", err)
 	}
-	return &result, false, nil
+	return &result, false, false, nil
 }
 
 func buildReplayURL(apiKey string) (string, error) {

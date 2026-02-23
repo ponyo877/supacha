@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -531,10 +532,10 @@ func TestFetchAllSuperChats_Pagination(t *testing.T) {
 		},
 	}
 
-	callCount := 0
+	var callCount atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		callCount++
-		if callCount == 1 {
+		n := callCount.Add(1)
+		if n == 1 {
 			json.NewEncoder(w).Encode(page1)
 		} else {
 			json.NewEncoder(w).Encode(page2)
@@ -574,8 +575,8 @@ func TestFetchAllSuperChats_Pagination(t *testing.T) {
 	if chats[1].AuthorName != "Bob" || chats[1].Currency != "JPY" {
 		t.Errorf("chats[1] = %+v, want Bob/JPY", chats[1])
 	}
-	if callCount != 2 {
-		t.Errorf("server called %d times, want 2", callCount)
+	if got := callCount.Load(); got != 2 {
+		t.Errorf("server called %d times, want 2", got)
 	}
 	if len(progressCalls) != 2 {
 		t.Errorf("onProgress called %d times, want 2", len(progressCalls))
@@ -711,12 +712,15 @@ func TestFetchAllSuperChats_SkippedMessages(t *testing.T) {
 func TestDoReplayRequest_429Retry(t *testing.T) {
 	t.Parallel()
 
-	_, retry, err := doReplayRequest_with429Server(t, http.StatusTooManyRequests)
+	_, retry, rateLimited, err := doReplayRequestWithServer(t, http.StatusTooManyRequests)
 	if err == nil {
 		t.Fatal("expected error for 429")
 	}
 	if !retry {
 		t.Error("expected retry=true for 429")
+	}
+	if !rateLimited {
+		t.Error("expected rateLimited=true for 429")
 	}
 	if !strings.Contains(err.Error(), "429") {
 		t.Errorf("error should mention 429, got: %v", err)
@@ -726,12 +730,15 @@ func TestDoReplayRequest_429Retry(t *testing.T) {
 func TestDoReplayRequest_500NoRetry(t *testing.T) {
 	t.Parallel()
 
-	_, retry, err := doReplayRequest_with429Server(t, http.StatusInternalServerError)
+	_, retry, rateLimited, err := doReplayRequestWithServer(t, http.StatusInternalServerError)
 	if err == nil {
 		t.Fatal("expected error for 500")
 	}
 	if retry {
 		t.Error("expected retry=false for 500")
+	}
+	if rateLimited {
+		t.Error("expected rateLimited=false for 500")
 	}
 }
 
@@ -770,12 +777,15 @@ func TestDoReplayRequest_Success(t *testing.T) {
 	defer server.Close()
 
 	apiURL := server.URL
-	result, retry, err := doReplayRequest(context.Background(), server.Client(), apiURL, []byte(`{}`))
+	result, retry, rateLimited, err := doReplayRequest(context.Background(), server.Client(), apiURL, []byte(`{}`))
 	if err != nil {
 		t.Fatalf("doReplayRequest() error = %v", err)
 	}
 	if retry {
 		t.Error("expected retry=false for success")
+	}
+	if rateLimited {
+		t.Error("expected rateLimited=false for success")
 	}
 	if result == nil {
 		t.Fatal("expected non-nil result")
@@ -783,6 +793,22 @@ func TestDoReplayRequest_Success(t *testing.T) {
 	lc := result.liveChatContinuation()
 	if lc == nil || len(lc.Actions) != 1 {
 		t.Errorf("expected 1 action, got %v", lc)
+	}
+}
+
+func TestDoReplayRequest_NetworkError(t *testing.T) {
+	t.Parallel()
+
+	// 接続できないアドレスで NetworkError を発生させる
+	_, retry, rateLimited, err := doReplayRequest(context.Background(), http.DefaultClient, "http://127.0.0.1:1", []byte(`{}`))
+	if err == nil {
+		t.Fatal("expected error for network failure")
+	}
+	if !retry {
+		t.Error("expected retry=true for network error")
+	}
+	if rateLimited {
+		t.Error("expected rateLimited=false for network error")
 	}
 }
 
@@ -800,10 +826,10 @@ func TestFetchReplayPage_429RetryThenSuccess(t *testing.T) {
 		},
 	}
 
-	callCount := 0
+	var callCount atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		callCount++
-		if callCount <= 2 {
+		n := callCount.Add(1)
+		if n <= 2 {
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
@@ -832,8 +858,8 @@ func TestFetchReplayPage_429RetryThenSuccess(t *testing.T) {
 	if resp == nil {
 		t.Fatal("expected non-nil response")
 	}
-	if callCount != 3 {
-		t.Errorf("server called %d times, want 3 (2 x 429, 1 x 200)", callCount)
+	if got := callCount.Load(); got != 3 {
+		t.Errorf("server called %d times, want 3 (2 x 429, 1 x 200)", got)
 	}
 }
 
@@ -865,8 +891,8 @@ func TestFetchReplayPage_ExhaustedRetries(t *testing.T) {
 	}
 }
 
-// doReplayRequest_with429Server はテスト用ヘルパー。指定ステータスコードを返すサーバーで doReplayRequest を呼ぶ。
-func doReplayRequest_with429Server(t *testing.T, statusCode int) (*replayResponse, bool, error) {
+// doReplayRequestWithServer はテスト用ヘルパー。指定ステータスコードを返すサーバーで doReplayRequest を呼ぶ。
+func doReplayRequestWithServer(t *testing.T, statusCode int) (*replayResponse, bool, bool, error) {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(statusCode)

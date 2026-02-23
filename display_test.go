@@ -348,6 +348,35 @@ func TestPrintSummary_CurrencySortedAlphabetically(t *testing.T) {
 	}
 }
 
+func TestPrintSummary_UnknownCurrencyNotSecond(t *testing.T) {
+	t.Parallel()
+	// XYZ は為替レート不明(jpyVal=0)なので second currency に選出されてはいけない
+	rates := NewExchangeRates(map[string]float64{"JPY": 1, "USD": 150})
+	superChats := []superChat{
+		{Currency: "USD", Amount: 10.00},
+		{Currency: "XYZ", Amount: 9999.00}, // 大量だが JPY 換算は 0
+	}
+
+	var buf bytes.Buffer
+	printSummary(&buf, superChats, rates)
+	out := buf.String()
+
+	// XYZ が second currency として Total 行に表示されてはいけない
+	if strings.Contains(out, "XYZ:") && strings.Contains(out, "Total:") {
+		// Total 行に XYZ が含まれていないことを確認
+		for _, line := range strings.Split(out, "\n") {
+			if strings.Contains(line, "Total:") && strings.Contains(line, "XYZ:") {
+				t.Errorf("XYZ (unknown rate) should not appear as second currency in Total line, got:\n%s", out)
+			}
+		}
+	}
+
+	// USD のみの Total 行になるべき
+	if !strings.Contains(out, "Total: 2 super chats (USD:") {
+		t.Errorf("expected USD-only total line, got:\n%s", out)
+	}
+}
+
 func TestSuperChatNoun(t *testing.T) {
 	t.Parallel()
 	if got := superChatNoun(0); got != "super chats" {
