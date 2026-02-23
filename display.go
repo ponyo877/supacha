@@ -64,11 +64,14 @@ func printRanking(w io.Writer, superChats []superChat) {
 func printSummary(w io.Writer, superChats []superChat) {
 	totals := make(map[string]float64)
 	counts := make(map[string]int)
-	var jpyTotal float64
+	currencyJPY := make(map[string]float64)
+	var totalJPY float64
 	for _, sc := range superChats {
 		totals[sc.Currency] += sc.Amount
 		counts[sc.Currency]++
-		jpyTotal += sc.toJPY()
+		jpyVal := sc.toJPY()
+		currencyJPY[sc.Currency] += jpyVal
+		totalJPY += jpyVal
 	}
 
 	currencies := make([]string, 0, len(totals))
@@ -83,12 +86,47 @@ func printSummary(w io.Writer, superChats []superChat) {
 	}
 	fmt.Fprintln(w, strings.Repeat("-", 32))
 
+	// Total line
 	usdRate := jpyRates["USD"]
 	if usdRate == 0 {
-		usdRate = 1
+		return
 	}
-	usdTotal := jpyTotal / usdRate
-	fmt.Fprintf(w, "  Total: %d super chats (USD: $%s, JPY: ¥%s)\n",
-		len(superChats), formatWithCommas(usdTotal, 2), formatWithCommas(jpyTotal, 0))
-	fmt.Fprintln(w, "  * Exchange rates are approximate")
+	totalUSD := totalJPY / usdRate
+
+	// Find non-USD currency with largest JPY-equivalent total
+	var secondCurrency string
+	var secondJPY float64
+	for c, jpyVal := range currencyJPY {
+		if c == "USD" {
+			continue
+		}
+		if jpyVal > secondJPY {
+			secondJPY = jpyVal
+			secondCurrency = c
+		}
+	}
+
+	totalCount := len(superChats)
+	usdStr := formatAmount("USD", totalUSD)
+
+	if secondCurrency == "" {
+		fmt.Fprintf(w, "  Total: %d super chats (USD: %s)\n", totalCount, usdStr)
+	} else {
+		secondRate := jpyRates[secondCurrency]
+		var secondTotal float64
+		if secondRate > 0 {
+			secondTotal = totalJPY / secondRate
+		}
+		secondStr := formatAmount(secondCurrency, secondTotal)
+		fmt.Fprintf(w, "  Total: %d super chats (USD: %s, %s: %s)\n",
+			totalCount, usdStr, secondCurrency, secondStr)
+	}
+
+	// Show disclaimer only when non-USD currencies exist (conversion was needed)
+	for c := range totals {
+		if c != "USD" {
+			fmt.Fprintln(w, "  * Exchange rates are approximate")
+			break
+		}
+	}
 }
