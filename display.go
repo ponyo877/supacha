@@ -66,12 +66,16 @@ func printSummary(w io.Writer, superChats []superChat) {
 	counts := make(map[string]int)
 	currencyJPY := make(map[string]float64)
 	var totalJPY float64
+	unconvertedCount := 0
 	for _, sc := range superChats {
 		totals[sc.Currency] += sc.Amount
 		counts[sc.Currency]++
 		jpyVal := sc.toJPY()
 		currencyJPY[sc.Currency] += jpyVal
 		totalJPY += jpyVal
+		if jpyVal == 0 && sc.Amount > 0 {
+			unconvertedCount++
+		}
 	}
 
 	currencies := make([]string, 0, len(totals))
@@ -88,19 +92,20 @@ func printSummary(w io.Writer, superChats []superChat) {
 
 	// Total line
 	usdRate := jpyRates["USD"]
-	if usdRate == 0 {
+	if usdRate == 0 || len(superChats) == 0 {
 		return
 	}
 	totalUSD := totalJPY / usdRate
 
-	// Find non-USD currency with largest JPY-equivalent total
+	// Find non-USD currency with largest JPY-equivalent total.
+	// Ties are broken alphabetically for deterministic output.
 	var secondCurrency string
 	var secondJPY float64
 	for c, jpyVal := range currencyJPY {
 		if c == "USD" {
 			continue
 		}
-		if jpyVal > secondJPY {
+		if jpyVal > secondJPY || (jpyVal == secondJPY && (secondCurrency == "" || c < secondCurrency)) {
 			secondJPY = jpyVal
 			secondCurrency = c
 		}
@@ -120,6 +125,10 @@ func printSummary(w io.Writer, superChats []superChat) {
 		secondStr := formatAmount(secondCurrency, secondTotal)
 		fmt.Fprintf(w, "  Total: %d super chats (USD: %s, %s: %s)\n",
 			totalCount, usdStr, secondCurrency, secondStr)
+	}
+
+	if unconvertedCount > 0 {
+		fmt.Fprintf(w, "  * %d chats excluded from total (unknown currency)\n", unconvertedCount)
 	}
 
 	// Show disclaimer only when non-USD currencies exist (conversion was needed)
