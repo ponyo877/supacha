@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -63,7 +64,7 @@ func matchAmountSuffix(text string) (symbol, number string, ok bool) {
 }
 
 func (sc superChat) toJPY() float64 {
-	rate, ok := jpyRates[sc.Currency]
+	rate, ok := getJPYRate(sc.Currency)
 	if !ok {
 		return 0
 	}
@@ -73,11 +74,16 @@ func (sc superChat) toJPY() float64 {
 func warnUnknownCurrencies(w io.Writer, superChats []superChat) {
 	unknown := make(map[string]int)
 	for _, sc := range superChats {
-		if _, ok := jpyRates[sc.Currency]; !ok {
+		if _, ok := getJPYRate(sc.Currency); !ok {
 			unknown[sc.Currency]++
 		}
 	}
-	for cur, count := range unknown {
-		fmt.Fprintf(w, "Warning: unknown currency %q (%d chats) - JPY conversion may be inaccurate\n", cur, count)
+	currencies := make([]string, 0, len(unknown))
+	for cur := range unknown {
+		currencies = append(currencies, cur)
+	}
+	sort.Strings(currencies)
+	for _, cur := range currencies {
+		fmt.Fprintf(w, "Warning: unknown currency %q (%d chats) - JPY conversion may be inaccurate\n", cur, unknown[cur])
 	}
 }

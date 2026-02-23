@@ -58,8 +58,7 @@ func TestFormatAmount(t *testing.T) {
 }
 
 func TestFetchJPYRates(t *testing.T) {
-	old := jpyRates
-	t.Cleanup(func() { jpyRates = old })
+	setTestJPYRates(t, map[string]float64{"JPY": 1})
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -81,19 +80,22 @@ func TestFetchJPYRates(t *testing.T) {
 	}
 
 	// JPY should always be 1
-	if jpyRates["JPY"] != 1 {
-		t.Errorf("jpyRates[JPY] = %f, want 1", jpyRates["JPY"])
+	gotJPY, _ := getJPYRate("JPY")
+	if gotJPY != 1 {
+		t.Errorf("getJPYRate(JPY) = %f, want 1", gotJPY)
 	}
 
 	// USD: 1/0.00685 ≈ 145.99
 	wantUSD := 1.0 / 0.00685
-	if math.Abs(jpyRates["USD"]-wantUSD) > 0.01 {
-		t.Errorf("jpyRates[USD] = %f, want ≈%f", jpyRates["USD"], wantUSD)
+	gotUSD, _ := getJPYRate("USD")
+	if math.Abs(gotUSD-wantUSD) > 0.01 {
+		t.Errorf("getJPYRate(USD) = %f, want ≈%f", gotUSD, wantUSD)
 	}
 
 	// KRW: 1/9.0621 ≈ 0.1103
 	wantKRW := 1.0 / 9.0621
-	if math.Abs(jpyRates["KRW"]-wantKRW) > 0.001 {
-		t.Errorf("jpyRates[KRW] = %f, want ≈%f", jpyRates["KRW"], wantKRW)
+	gotKRW, _ := getJPYRate("KRW")
+	if math.Abs(gotKRW-wantKRW) > 0.001 {
+		t.Errorf("getJPYRate(KRW) = %f, want ≈%f", gotKRW, wantKRW)
 	}
 }

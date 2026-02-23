@@ -7,13 +7,6 @@ import (
 	"testing"
 )
 
-// roundTripFunc is a helper type for mocking HTTP transports in tests.
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
-	return f(req)
-}
-
 func TestExtractVideoID(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -55,15 +48,27 @@ func TestExtractContinuation(t *testing.T) {
 		wantErr bool
 	}{
 		{
-			"valid continuation with ytInitialData",
-			`<script>var ytInitialData = {"liveChatRenderer":{"foo":"bar","reloadContinuationData":{"continuation":"abc123"}}};</script>`,
-			"abc123",
+			"struct parse: realistic YouTube JSON structure",
+			`<script>var ytInitialData = {"contents":{"twoColumnWatchNextResults":{"conversationBar":{"liveChatRenderer":{"continuations":[{"reloadContinuationData":{"continuation":"struct_token"}}]}}}}};</script>`,
+			"struct_token",
 			false,
 		},
 		{
-			"valid continuation without ytInitialData (fallback)",
-			`"liveChatRenderer":{"foo":"bar","reloadContinuationData":{"continuation":"abc123"}`,
-			"abc123",
+			"recursive parse: liveChatRenderer at unexpected depth",
+			`<script>var ytInitialData = {"other":{"nested":{"liveChatRenderer":{"continuations":[{"reloadContinuationData":{"continuation":"recursive_token"}}]}}}};</script>`,
+			"recursive_token",
+			false,
+		},
+		{
+			"string search fallback: liveChatRenderer without valid JSON structure",
+			`<script>var ytInitialData = {"liveChatRenderer":{"foo":"bar","reloadContinuationData":{"continuation":"fallback_token"}}};</script>`,
+			"fallback_token",
+			false,
+		},
+		{
+			"string search fallback: no ytInitialData",
+			`"liveChatRenderer":{"foo":"bar","reloadContinuationData":{"continuation":"raw_token"}`,
+			"raw_token",
 			false,
 		},
 		{
@@ -73,16 +78,22 @@ func TestExtractContinuation(t *testing.T) {
 			true,
 		},
 		{
-			"no reload continuation data",
-			`<script>var ytInitialData = {"liveChatRenderer":{"foo":"bar"}};</script>`,
+			"liveChatRenderer but no continuations",
+			`<script>var ytInitialData = {"contents":{"twoColumnWatchNextResults":{"conversationBar":{"liveChatRenderer":{"header":{}}}}}};</script>`,
 			"",
 			true,
 		},
 		{
-			"no continuation token in section",
+			"no continuation token in reloadContinuationData",
 			`<script>var ytInitialData = {"liveChatRenderer":{"reloadContinuationData":{"otherField":"value"}}};</script>`,
 			"",
 			true,
+		},
+		{
+			"multiple continuations, picks reloadContinuationData",
+			`<script>var ytInitialData = {"contents":{"twoColumnWatchNextResults":{"conversationBar":{"liveChatRenderer":{"continuations":[{"invalidatedContinuationData":{"continuation":"wrong"}},{"reloadContinuationData":{"continuation":"correct_token"}}]}}}}};</script>`,
+			"correct_token",
+			false,
 		},
 	}
 
@@ -103,21 +114,55 @@ func TestExtractYtInitialData(t *testing.T) {
 	tests := []struct {
 		name    string
 		html    string
+		want    string
 		wantErr bool
 	}{
 		{
-			"valid ytInitialData",
+			"valid ytInitialData with semicolon",
 			`<script>var ytInitialData = {"key":"value"};</script>`,
+			`{"key":"value"}`,
+			false,
+		},
+		{
+			"valid ytInitialData without semicolon (brace-balanced)",
+			`<script>var ytInitialData = {"key":"value"}`,
+			`{"key":"value"}`,
 			false,
 		},
 		{
 			"no ytInitialData",
 			`<html><body>no data</body></html>`,
+			"",
 			true,
 		},
 		{
-			"no terminating semicolon",
-			`<script>var ytInitialData = {"key":"value"}`,
+			"unclosed brace",
+			`<script>var ytInitialData = {"key":"value"`,
+			"",
+			true,
+		},
+		{
+			"braces inside strings are ignored",
+			`<script>var ytInitialData = {"key":"va{lu}e"};</script>`,
+			`{"key":"va{lu}e"}`,
+			false,
+		},
+		{
+			"escaped quotes in strings",
+			`<script>var ytInitialData = {"key":"val\"ue"};</script>`,
+			`{"key":"val\"ue"}`,
+			false,
+		},
+		{
+			"nested objects",
+			`<script>var ytInitialData = {"a":{"b":{"c":"d"}}};</script>`,
+			`{"a":{"b":{"c":"d"}}}`,
+			false,
+		},
+		{
+			"does not start with brace",
+			`<script>var ytInitialData = "not json";</script>`,
+			"",
 			true,
 		},
 	}
@@ -128,6 +173,9 @@ func TestExtractYtInitialData(t *testing.T) {
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("extractYtInitialData() error = %v, wantErr %v", err, tt.wantErr)
 			}
+			if tt.want != "" && got != tt.want {
+				t.Errorf("extractYtInitialData() = %q, want %q", got, tt.want)
+			}
 			if !tt.wantErr && got == "" {
 				t.Error("extractYtInitialData() returned empty string")
 			}
@@ -137,8 +185,8 @@ func TestExtractYtInitialData(t *testing.T) {
 
 func TestFetchInitialData(t *testing.T) {
 	html := `<html><script>
-"INNERTUBE_API_KEY":"test_api_key","clientVersion":"2.999"
-</script><script>var ytInitialData = {"liveChatRenderer":{"continuations":[{"reloadContinuationData":{"continuation":"test_token"}}]}};</script></html>`
+ytcfg.set({"INNERTUBE_API_KEY":"test_api_key","INNERTUBE_CONTEXT":{"client":{"clientVersion":"2.999"}}});
+</script><script>var ytInitialData = {"contents":{"twoColumnWatchNextResults":{"conversationBar":{"liveChatRenderer":{"continuations":[{"reloadContinuationData":{"continuation":"test_token"}}]}}}}};</script></html>`
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(html))
@@ -165,6 +213,40 @@ func TestFetchInitialData(t *testing.T) {
 	}
 	if data.Continuation != "test_token" {
 		t.Errorf("Continuation = %q, want %q", data.Continuation, "test_token")
+	}
+}
+
+func TestFetchInitialData_FallbackWithoutYtcfg(t *testing.T) {
+	// ytcfg.set がない場合は HTML 全体からフォールバックで抽出する
+	html := `<html><script>
+"INNERTUBE_API_KEY":"fallback_key","clientVersion":"3.000"
+</script><script>var ytInitialData = {"contents":{"twoColumnWatchNextResults":{"conversationBar":{"liveChatRenderer":{"continuations":[{"reloadContinuationData":{"continuation":"fb_token"}}]}}}}};</script></html>`
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(html))
+	}))
+	defer server.Close()
+
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		req.URL.Scheme = "http"
+		req.URL.Host = server.Listener.Addr().String()
+		return http.DefaultTransport.RoundTrip(req)
+	})
+	client := &http.Client{Transport: transport}
+
+	ctx := context.Background()
+	data, err := fetchInitialData(ctx, client, "test12345ab")
+	if err != nil {
+		t.Fatalf("fetchInitialData() error = %v", err)
+	}
+	if data.APIKey != "fallback_key" {
+		t.Errorf("APIKey = %q, want %q", data.APIKey, "fallback_key")
+	}
+	if data.ClientVersion != "3.000" {
+		t.Errorf("ClientVersion = %q, want %q", data.ClientVersion, "3.000")
+	}
+	if data.Continuation != "fb_token" {
+		t.Errorf("Continuation = %q, want %q", data.Continuation, "fb_token")
 	}
 }
 
@@ -226,6 +308,127 @@ func TestExtractPublishDate(t *testing.T) {
 			got := extractPublishDate(tt.html)
 			if got != tt.want {
 				t.Errorf("extractPublishDate() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestFindJSONObjectEnd(t *testing.T) {
+	tests := []struct {
+		name string
+		s    string
+		want int
+	}{
+		{"simple object", `{"a":"b"}rest`, 9},
+		{"nested objects", `{"a":{"b":"c"}}rest`, 15},
+		{"braces in string", `{"a":"}{"}rest`, 10},
+		{"escaped quote in string", `{"a":"val\"ue"}rest`, 15},
+		{"empty object", `{}rest`, 2},
+		{"unclosed brace", `{"a":"b"`, -1},
+		{"empty string", ``, -1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := findJSONObjectEnd(tt.s)
+			if got != tt.want {
+				t.Errorf("findJSONObjectEnd(%q) = %d, want %d", tt.s, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestExtractYtcfgBlock(t *testing.T) {
+	tests := []struct {
+		name string
+		html string
+		want string
+	}{
+		{
+			"valid ytcfg.set block",
+			`<script>ytcfg.set({"INNERTUBE_API_KEY":"key123","clientVersion":"2.1"});</script>`,
+			`{"INNERTUBE_API_KEY":"key123","clientVersion":"2.1"}`,
+		},
+		{
+			"no ytcfg.set",
+			`<script>var x = 1;</script>`,
+			"",
+		},
+		{
+			"ytcfg.set with non-object argument",
+			`<script>ytcfg.set("key", "value");</script>`,
+			"",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := extractYtcfgBlock(tt.html)
+			if got != tt.want {
+				t.Errorf("extractYtcfgBlock() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestExtractAPIKeyFromYtcfg(t *testing.T) {
+	tests := []struct {
+		name string
+		html string
+		want string
+	}{
+		{
+			"from ytcfg.set block",
+			`<script>ytcfg.set({"INNERTUBE_API_KEY":"ytcfg_key","other":"val"});</script>` +
+				`<script>"INNERTUBE_API_KEY":"html_key"</script>`,
+			"ytcfg_key",
+		},
+		{
+			"fallback to HTML-wide search",
+			`<script>"INNERTUBE_API_KEY":"html_key"</script>`,
+			"html_key",
+		},
+		{
+			"not found",
+			`<html>no key here</html>`,
+			"",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := extractAPIKeyFromYtcfg(tt.html)
+			if got != tt.want {
+				t.Errorf("extractAPIKeyFromYtcfg() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestExtractClientVersionFromYtcfg(t *testing.T) {
+	tests := []struct {
+		name string
+		html string
+		want string
+	}{
+		{
+			"from ytcfg.set block",
+			`<script>ytcfg.set({"clientVersion":"2.ytcfg","INNERTUBE_API_KEY":"k"});</script>` +
+				`<script>"clientVersion":"2.html"</script>`,
+			"2.ytcfg",
+		},
+		{
+			"fallback to HTML-wide search",
+			`<script>"clientVersion":"2.html"</script>`,
+			"2.html",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := extractClientVersionFromYtcfg(tt.html)
+			if got != tt.want {
+				t.Errorf("extractClientVersionFromYtcfg() = %q, want %q", got, tt.want)
 			}
 		})
 	}

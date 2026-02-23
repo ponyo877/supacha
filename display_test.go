@@ -6,15 +6,8 @@ import (
 	"testing"
 )
 
-func setJPYRates(t *testing.T, rates map[string]float64) {
-	t.Helper()
-	old := jpyRates
-	jpyRates = rates
-	t.Cleanup(func() { jpyRates = old })
-}
-
 func TestPrintRanking(t *testing.T) {
-	setJPYRates(t, map[string]float64{"JPY": 1, "USD": 150})
+	setTestJPYRates(t,map[string]float64{"JPY": 1, "USD": 150})
 	superChats := []superChat{
 		{Currency: "USD", Amount: 50.00, AuthorName: "Alice", OffsetMsec: 60000},
 		{Currency: "JPY", Amount: 1000, AuthorName: "Bob", OffsetMsec: 120000},
@@ -39,7 +32,7 @@ func TestPrintRanking(t *testing.T) {
 }
 
 func TestPrintRanking_Order(t *testing.T) {
-	setJPYRates(t, map[string]float64{"JPY": 1, "USD": 150})
+	setTestJPYRates(t,map[string]float64{"JPY": 1, "USD": 150})
 	superChats := []superChat{
 		{Currency: "JPY", Amount: 1000, AuthorName: "Bob", OffsetMsec: 120000},
 		{Currency: "USD", Amount: 50.00, AuthorName: "Alice", OffsetMsec: 60000},
@@ -61,7 +54,7 @@ func TestPrintRanking_Order(t *testing.T) {
 }
 
 func TestPrintRanking_MoreThanDefaultTopN(t *testing.T) {
-	setJPYRates(t, map[string]float64{"JPY": 1})
+	setTestJPYRates(t,map[string]float64{"JPY": 1})
 	superChats := make([]superChat, 25)
 	for i := range superChats {
 		superChats[i] = superChat{Currency: "JPY", Amount: float64(i+1) * 100, AuthorName: "User", OffsetMsec: 0}
@@ -77,7 +70,7 @@ func TestPrintRanking_MoreThanDefaultTopN(t *testing.T) {
 }
 
 func TestPrintSummary(t *testing.T) {
-	setJPYRates(t, map[string]float64{"JPY": 1, "USD": 150})
+	setTestJPYRates(t,map[string]float64{"JPY": 1, "USD": 150})
 	superChats := []superChat{
 		{Currency: "USD", Amount: 10.00, AuthorName: "Alice", OffsetMsec: 0},
 		{Currency: "USD", Amount: 20.00, AuthorName: "Bob", OffsetMsec: 0},
@@ -100,7 +93,7 @@ func TestPrintSummary(t *testing.T) {
 }
 
 func TestPrintSummary_TotalUSDOnly(t *testing.T) {
-	setJPYRates(t, map[string]float64{"JPY": 1, "USD": 150})
+	setTestJPYRates(t,map[string]float64{"JPY": 1, "USD": 150})
 	superChats := []superChat{
 		{Currency: "USD", Amount: 10.00},
 		{Currency: "USD", Amount: 20.00},
@@ -119,7 +112,7 @@ func TestPrintSummary_TotalUSDOnly(t *testing.T) {
 }
 
 func TestPrintSummary_TotalUSDAndJPY(t *testing.T) {
-	setJPYRates(t, map[string]float64{"JPY": 1, "USD": 150})
+	setTestJPYRates(t,map[string]float64{"JPY": 1, "USD": 150})
 	superChats := []superChat{
 		{Currency: "USD", Amount: 10.00},
 		{Currency: "JPY", Amount: 1000},
@@ -143,7 +136,7 @@ func TestPrintSummary_TotalUSDAndJPY(t *testing.T) {
 }
 
 func TestPrintSummary_TotalWithEUR(t *testing.T) {
-	setJPYRates(t, map[string]float64{"JPY": 1, "USD": 150, "EUR": 160})
+	setTestJPYRates(t,map[string]float64{"JPY": 1, "USD": 150, "EUR": 160})
 	superChats := []superChat{
 		{Currency: "USD", Amount: 10.00},
 		{Currency: "JPY", Amount: 1000},
@@ -167,7 +160,7 @@ func TestPrintSummary_TotalWithEUR(t *testing.T) {
 }
 
 func TestPrintSummary_TotalNoUSDRate(t *testing.T) {
-	setJPYRates(t, map[string]float64{"JPY": 1})
+	setTestJPYRates(t, map[string]float64{"JPY": 1})
 	superChats := []superChat{
 		{Currency: "JPY", Amount: 1000},
 	}
@@ -176,13 +169,14 @@ func TestPrintSummary_TotalNoUSDRate(t *testing.T) {
 	printSummary(&buf, superChats)
 	out := buf.String()
 
-	if strings.Contains(out, "Total:") {
-		t.Errorf("should not show total when USD rate is unavailable, got:\n%s", out)
+	// USD レートがなくても JPY 合計は表示する
+	if !strings.Contains(out, "Total: 1 super chats (JPY: ¥1,000)") {
+		t.Errorf("expected JPY fallback total, got:\n%s", out)
 	}
 }
 
 func TestPrintSummary_Empty(t *testing.T) {
-	setJPYRates(t, map[string]float64{"JPY": 1, "USD": 150})
+	setTestJPYRates(t,map[string]float64{"JPY": 1, "USD": 150})
 
 	var buf bytes.Buffer
 	printSummary(&buf, []superChat{})
@@ -197,7 +191,7 @@ func TestPrintSummary_Empty(t *testing.T) {
 }
 
 func TestPrintSummary_UnconvertedCurrencies(t *testing.T) {
-	setJPYRates(t, map[string]float64{"JPY": 1, "USD": 150})
+	setTestJPYRates(t,map[string]float64{"JPY": 1, "USD": 150})
 	superChats := []superChat{
 		{Currency: "USD", Amount: 10.00},
 		{Currency: "XYZ", Amount: 50.00},

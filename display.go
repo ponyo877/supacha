@@ -90,9 +90,21 @@ func printSummary(w io.Writer, superChats []superChat) {
 	}
 	fmt.Fprintln(w, strings.Repeat("-", 32))
 
+	if len(superChats) == 0 {
+		return
+	}
+
+	totalCount := len(superChats)
+
 	// Total line
-	usdRate := jpyRates["USD"]
-	if usdRate == 0 || len(superChats) == 0 {
+	usdRate, hasUSD := getJPYRate("USD")
+	if !hasUSD || usdRate == 0 {
+		// USD レートがない場合は JPY 合計のみ表示
+		jpyStr := formatAmount("JPY", totalJPY)
+		fmt.Fprintf(w, "  Total: %d super chats (JPY: %s)\n", totalCount, jpyStr)
+		if unconvertedCount > 0 {
+			fmt.Fprintf(w, "  * %d chats excluded from total (unknown currency)\n", unconvertedCount)
+		}
 		return
 	}
 	totalUSD := totalJPY / usdRate
@@ -111,13 +123,12 @@ func printSummary(w io.Writer, superChats []superChat) {
 		}
 	}
 
-	totalCount := len(superChats)
 	usdStr := formatAmount("USD", totalUSD)
 
 	if secondCurrency == "" {
 		fmt.Fprintf(w, "  Total: %d super chats (USD: %s)\n", totalCount, usdStr)
 	} else {
-		secondRate := jpyRates[secondCurrency]
+		secondRate, _ := getJPYRate(secondCurrency)
 		var secondTotal float64
 		if secondRate > 0 {
 			secondTotal = totalJPY / secondRate

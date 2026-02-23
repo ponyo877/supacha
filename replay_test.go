@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -382,22 +383,9 @@ func TestBuildReplayURL(t *testing.T) {
 	}
 	// The URL should not contain an unencoded "&key="
 	// net/url.Values.Encode properly escapes & to %26
-	if contains := "test%26key%3Dinjected"; !containsSubstring(got, contains) {
+	if contains := "test%26key%3Dinjected"; !strings.Contains(got, contains) {
 		t.Errorf("buildReplayURL() = %q, want URL-encoded key containing %q", got, contains)
 	}
-}
-
-func containsSubstring(s, sub string) bool {
-	return len(s) >= len(sub) && searchSubstring(s, sub)
-}
-
-func searchSubstring(s, sub string) bool {
-	for i := 0; i <= len(s)-len(sub); i++ {
-		if s[i:i+len(sub)] == sub {
-			return true
-		}
-	}
-	return false
 }
 
 func TestAdaptiveRateLimiter_OnSuccess(t *testing.T) {

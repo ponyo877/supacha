@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const maxRetries = 3
+const maxAttempts = 4
 
 type adaptiveRateLimiter struct {
 	currentDelay time.Duration
@@ -100,6 +100,11 @@ func fetchAllSuperChats(ctx context.Context, client *http.Client, w io.Writer, i
 		// Start extraction in background while next fetch proceeds
 		pendingExtract = true
 		go func(r *replayResponse) {
+			defer func() {
+				if rv := recover(); rv != nil {
+					resultCh <- extractResult{}
+				}
+			}()
 			chats, skipped := extractSuperChats(r)
 			resultCh <- extractResult{
 				chats:      chats,
@@ -142,7 +147,7 @@ func fetchReplayPage(ctx context.Context, client *http.Client, apiKey, clientVer
 	}
 
 	var lastErr error
-	for attempt := 0; attempt <= maxRetries; attempt++ {
+	for attempt := 0; attempt < maxAttempts; attempt++ {
 		if attempt > 0 {
 			wait := time.Duration(1<<uint(attempt-1)) * time.Second
 			timer := time.NewTimer(wait)
@@ -153,45 +158,51 @@ func fetchReplayPage(ctx context.Context, client *http.Client, apiKey, clientVer
 			case <-timer.C:
 			}
 		}
-		req, err := http.NewRequestWithContext(ctx, "POST", apiURL, bytes.NewReader(jsonBody))
-		if err != nil {
-			return nil, "", err
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("User-Agent", userAgent)
-
-		resp, err := client.Do(req)
+		replay, retry, err := doReplayRequest(ctx, client, apiURL, jsonBody, limiter)
 		if err != nil {
 			lastErr = err
-			continue
+			if retry {
+				continue
+			}
+			return nil, "", err
 		}
-
-		if resp.StatusCode == http.StatusTooManyRequests {
-			resp.Body.Close()
-			limiter.onRateLimited()
-			lastErr = fmt.Errorf("YouTube API returned HTTP %d", resp.StatusCode)
-			continue
-		}
-
-		if resp.StatusCode != http.StatusOK {
-			resp.Body.Close()
-			return nil, "", fmt.Errorf("YouTube API returned HTTP %d", resp.StatusCode)
-		}
-
-		var replay replayResponse
-		dec := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize))
-		if err := dec.Decode(&replay); err != nil {
-			resp.Body.Close()
-			return nil, "", fmt.Errorf("JSON parse error: %w", err)
-		}
-		resp.Body.Close()
-		limiter.onSuccess()
-
-		next := nextContinuation(&replay)
-		return &replay, next, nil
+		next := nextContinuation(replay)
+		return replay, next, nil
 	}
 
-	return nil, "", fmt.Errorf("failed after %d attempts: %w", maxRetries+1, lastErr)
+	return nil, "", fmt.Errorf("failed after %d attempts: %w", maxAttempts, lastErr)
+}
+
+func doReplayRequest(ctx context.Context, client *http.Client, apiURL string, jsonBody []byte, limiter *adaptiveRateLimiter) (replay *replayResponse, retry bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, "POST", apiURL, bytes.NewReader(jsonBody))
+	if err != nil {
+		return nil, false, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", userAgent)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, true, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusTooManyRequests {
+		limiter.onRateLimited()
+		return nil, true, fmt.Errorf("YouTube API returned HTTP %d", resp.StatusCode)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, false, fmt.Errorf("YouTube API returned HTTP %d", resp.StatusCode)
+	}
+
+	var result replayResponse
+	dec := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize))
+	if err := dec.Decode(&result); err != nil {
+		return nil, false, fmt.Errorf("JSON parse error: %w", err)
+	}
+	limiter.onSuccess()
+	return &result, false, nil
 }
 
 func buildReplayURL(apiKey string) (string, error) {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"sync"
 )
 
 type currencyDef struct {
@@ -38,7 +39,12 @@ var currencyDefs = map[string]currencyDef{
 var (
 	symbolToCurrency map[string]string
 	currencyToSymbol map[string]string
-	jpyRates         map[string]float64
+)
+
+// jpyRates は sync.RWMutex で保護する。アクセスは getJPYRate / setJPYRates 経由で行うこと。
+var (
+	jpyRatesMu sync.RWMutex
+	jpyRates   map[string]float64
 )
 
 func init() {
@@ -50,6 +56,21 @@ func init() {
 	}
 	// fetchJPYRates が失敗しても JPY だけは変換できるようにしておく
 	jpyRates = map[string]float64{"JPY": 1}
+}
+
+// getJPYRate は指定通貨の JPY レートを返す。未登録の場合は 0, false を返す。
+func getJPYRate(currency string) (float64, bool) {
+	jpyRatesMu.RLock()
+	defer jpyRatesMu.RUnlock()
+	rate, ok := jpyRates[currency]
+	return rate, ok
+}
+
+// setJPYRates は jpyRates を一括で置き換える。
+func setJPYRates(rates map[string]float64) {
+	jpyRatesMu.Lock()
+	defer jpyRatesMu.Unlock()
+	jpyRates = rates
 }
 
 type frankfurterResponse struct {
@@ -92,7 +113,7 @@ func fetchJPYRates(ctx context.Context, client *http.Client, date string) error 
 			rates[code] = 1 / rate
 		}
 	}
-	jpyRates = rates
+	setJPYRates(rates)
 	return nil
 }
 

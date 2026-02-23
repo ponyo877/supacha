@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -68,12 +69,12 @@ func fetchInitialData(ctx context.Context, client *http.Client, videoID string) 
 	}
 	html := string(body)
 
-	apiKey := extractFirst(apiKeyRegex, html)
+	apiKey := extractAPIKeyFromYtcfg(html)
 	if apiKey == "" {
 		return nil, fmt.Errorf("API key not found")
 	}
 
-	clientVersion := extractFirst(clientVersionRegex, html)
+	clientVersion := extractClientVersionFromYtcfg(html)
 	if clientVersion == "" {
 		return nil, fmt.Errorf("client version not found")
 	}
@@ -93,20 +94,144 @@ func fetchInitialData(ctx context.Context, client *http.Client, videoID string) 
 	}, nil
 }
 
+// ytInitialDataJSON は YouTube の ytInitialData から continuation を抽出するための構造体。
+type ytInitialDataJSON struct {
+	Contents struct {
+		TwoColumnWatchNextResults struct {
+			ConversationBar struct {
+				LiveChatRenderer *liveChatRendererJSON `json:"liveChatRenderer"`
+			} `json:"conversationBar"`
+		} `json:"twoColumnWatchNextResults"`
+	} `json:"contents"`
+}
+
+type liveChatRendererJSON struct {
+	Continuations []struct {
+		ReloadContinuationData *struct {
+			Continuation string `json:"continuation"`
+		} `json:"reloadContinuationData"`
+	} `json:"continuations"`
+}
+
 // extractContinuation は HTML 内の ytInitialData JSON ブロックから continuation token を抽出する。
+// 1. 構造体パース → 2. 再帰的 liveChatRenderer 検索 → 3. 文字列検索フォールバック の順で試行する。
 func extractContinuation(html string) (string, error) {
 	jsonStr, err := extractYtInitialData(html)
 	if err != nil {
-		// ytInitialData が見つからない場合は HTML 全体にフォールバック
-		jsonStr = html
+		// ytInitialData が見つからない場合は文字列検索フォールバック
+		return extractContinuationByStringSearch(html)
 	}
 
-	idx := strings.Index(jsonStr, `"liveChatRenderer"`)
+	// 1. 構造体パース
+	if token := extractContinuationByStruct(jsonStr); token != "" {
+		return token, nil
+	}
+
+	// 2. 再帰的 liveChatRenderer 検索
+	if token := extractContinuationByRecursive(jsonStr); token != "" {
+		return token, nil
+	}
+
+	// 3. 文字列検索フォールバック
+	return extractContinuationByStringSearch(jsonStr)
+}
+
+// extractContinuationByStruct は既知の構造体でパースして continuation を取得する。
+func extractContinuationByStruct(jsonStr string) string {
+	var data ytInitialDataJSON
+	if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
+		return ""
+	}
+	renderer := data.Contents.TwoColumnWatchNextResults.ConversationBar.LiveChatRenderer
+	if renderer == nil {
+		return ""
+	}
+	for _, c := range renderer.Continuations {
+		if c.ReloadContinuationData != nil && c.ReloadContinuationData.Continuation != "" {
+			return c.ReloadContinuationData.Continuation
+		}
+	}
+	return ""
+}
+
+// extractContinuationByRecursive は JSON を再帰的に探索して liveChatRenderer を見つけ、continuation を取得する。
+func extractContinuationByRecursive(jsonStr string) string {
+	var raw interface{}
+	if err := json.Unmarshal([]byte(jsonStr), &raw); err != nil {
+		return ""
+	}
+	renderer := findKey(raw, "liveChatRenderer")
+	if renderer == nil {
+		return ""
+	}
+	// liveChatRenderer の中から continuations を探す
+	rendererMap, ok := renderer.(map[string]interface{})
+	if !ok {
+		return ""
+	}
+	return extractContinuationFromRenderer(rendererMap)
+}
+
+// findKey は JSON 構造を再帰的に探索して指定キーの値を返す。
+func findKey(v interface{}, key string) interface{} {
+	switch val := v.(type) {
+	case map[string]interface{}:
+		if found, ok := val[key]; ok {
+			return found
+		}
+		for _, child := range val {
+			if found := findKey(child, key); found != nil {
+				return found
+			}
+		}
+	case []interface{}:
+		for _, item := range val {
+			if found := findKey(item, key); found != nil {
+				return found
+			}
+		}
+	}
+	return nil
+}
+
+// extractContinuationFromRenderer は liveChatRenderer の map から reloadContinuationData.continuation を取得する。
+func extractContinuationFromRenderer(renderer map[string]interface{}) string {
+	conts, ok := renderer["continuations"]
+	if !ok {
+		return ""
+	}
+	contsList, ok := conts.([]interface{})
+	if !ok {
+		return ""
+	}
+	for _, item := range contsList {
+		itemMap, ok := item.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		reload, ok := itemMap["reloadContinuationData"]
+		if !ok {
+			continue
+		}
+		reloadMap, ok := reload.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if token, ok := reloadMap["continuation"].(string); ok && token != "" {
+			return token
+		}
+	}
+	return ""
+}
+
+// extractContinuationByStringSearch は文字列検索ベースで continuation token を抽出する（最終フォールバック）。
+func extractContinuationByStringSearch(s string) (string, error) {
+	idx := strings.Index(s, `"liveChatRenderer"`)
 	if idx == -1 {
 		return "", fmt.Errorf("no live chat data found (not a live stream archive or chat replay is disabled)")
 	}
 
-	sub := jsonStr[idx:]
+	sub := s[idx:]
 	reloadIdx := strings.Index(sub, `"reloadContinuationData"`)
 	if reloadIdx == -1 {
 		return "", fmt.Errorf("continuation token not found")
@@ -121,6 +246,7 @@ func extractContinuation(html string) (string, error) {
 }
 
 // extractYtInitialData は HTML から ytInitialData の JSON ブロックを抽出する。
+// ブレース {} のバランスカウントで JSON ブロックの終端を正確に検出する。
 func extractYtInitialData(html string) (string, error) {
 	const marker = "var ytInitialData = "
 	idx := strings.Index(html, marker)
@@ -129,14 +255,45 @@ func extractYtInitialData(html string) (string, error) {
 	}
 	start := idx + len(marker)
 	rest := html[start:]
-	end := strings.Index(rest, ";</script>")
+	if len(rest) == 0 || rest[0] != '{' {
+		return "", fmt.Errorf("ytInitialData does not start with '{'")
+	}
+
+	end := findJSONObjectEnd(rest)
 	if end == -1 {
-		end = strings.Index(rest, ";")
-		if end == -1 {
-			return "", fmt.Errorf("failed to find end of ytInitialData")
-		}
+		return "", fmt.Errorf("failed to find end of ytInitialData JSON")
 	}
 	return rest[:end], nil
+}
+
+// findJSONObjectEnd は '{' で始まる文字列の中で、対応する '}' の位置+1を返す。
+// JSON 文字列内のブレースはカウントしない。見つからない場合は -1 を返す。
+func findJSONObjectEnd(s string) int {
+	depth := 0
+	inString := false
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if inString {
+			if ch == '\\' {
+				i++ // エスケープ文字をスキップ
+			} else if ch == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch ch {
+		case '"':
+			inString = true
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return -1
 }
 
 func extractPublishDate(html string) string {
@@ -161,4 +318,45 @@ func extractFirst(re *regexp.Regexp, s string) string {
 		return ""
 	}
 	return m[1]
+}
+
+// extractYtcfgBlock は HTML から ytcfg.set({...}) ブロックを抽出する。
+func extractYtcfgBlock(html string) string {
+	const marker = "ytcfg.set("
+	idx := strings.Index(html, marker)
+	if idx == -1 {
+		return ""
+	}
+	start := idx + len(marker)
+	rest := html[start:]
+	if len(rest) == 0 || rest[0] != '{' {
+		return ""
+	}
+	end := findJSONObjectEnd(rest)
+	if end == -1 {
+		return ""
+	}
+	return rest[:end]
+}
+
+// extractAPIKeyFromYtcfg は ytcfg.set ブロックから INNERTUBE_API_KEY を抽出する。
+// 見つからない場合は HTML 全体にフォールバックする。
+func extractAPIKeyFromYtcfg(html string) string {
+	if block := extractYtcfgBlock(html); block != "" {
+		if key := extractFirst(apiKeyRegex, block); key != "" {
+			return key
+		}
+	}
+	return extractFirst(apiKeyRegex, html)
+}
+
+// extractClientVersionFromYtcfg は ytcfg.set ブロックから clientVersion を抽出する。
+// 見つからない場合は HTML 全体にフォールバックする。
+func extractClientVersionFromYtcfg(html string) string {
+	if block := extractYtcfgBlock(html); block != "" {
+		if ver := extractFirst(clientVersionRegex, block); ver != "" {
+			return ver
+		}
+	}
+	return extractFirst(clientVersionRegex, html)
 }

@@ -104,6 +104,10 @@ func truncateToWidth(s string, width int) string {
 	}
 	const ellipsis = "…"
 	ellipsisWidth := displayWidth(ellipsis)
+	// width が省略記号の幅未満なら表示できないので空文字列を返す
+	if width < ellipsisWidth {
+		return ""
+	}
 	w := 0
 	for i, r := range s {
 		rw := 1

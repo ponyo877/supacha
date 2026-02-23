@@ -106,7 +106,7 @@ func TestTruncateToWidth(t *testing.T) {
 		{"truncate CJK", "日本語テスト", 7, "日本語…"},
 		{"short width", "abcdef", 4, "abc…"},
 		{"width 1", "abc", 1, "…"},
-		{"width 0", "abc", 0, "…"},
+		{"width 0", "abc", 0, ""},
 	}
 
 	for _, tt := range tests {
