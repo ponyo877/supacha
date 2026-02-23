@@ -6,6 +6,7 @@ import (
 )
 
 func TestFormatWithCommas(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		n        float64
@@ -35,6 +36,7 @@ func TestFormatWithCommas(t *testing.T) {
 }
 
 func TestFormatOffset(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		msec int64
@@ -60,6 +62,7 @@ func TestFormatOffset(t *testing.T) {
 }
 
 func TestFormatOffset_MinInt64NoPanic(t *testing.T) {
+	t.Parallel()
 	// math.MinInt64 でパニックしないことを確認
 	got := formatOffset(math.MinInt64)
 	if got == "" {
@@ -71,6 +74,7 @@ func TestFormatOffset_MinInt64NoPanic(t *testing.T) {
 }
 
 func TestDisplayWidth(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		input string
@@ -94,6 +98,7 @@ func TestDisplayWidth(t *testing.T) {
 }
 
 func TestTruncateToWidth(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		input string
@@ -120,6 +125,7 @@ func TestTruncateToWidth(t *testing.T) {
 }
 
 func TestPadRight(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		input string
@@ -143,6 +149,7 @@ func TestPadRight(t *testing.T) {
 }
 
 func TestPadLeft(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		input string
@@ -166,6 +173,7 @@ func TestPadLeft(t *testing.T) {
 }
 
 func TestIsWide(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		r    rune

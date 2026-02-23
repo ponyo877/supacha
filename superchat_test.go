@@ -8,6 +8,7 @@ import (
 )
 
 func TestParseAmount(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		input   string
@@ -60,8 +61,8 @@ func TestParseAmount(t *testing.T) {
 }
 
 func TestToJPY(t *testing.T) {
-	// テスト用のレートをセットアップ
-	setTestJPYRates(t,map[string]float64{
+	t.Parallel()
+	rates := NewExchangeRates(map[string]float64{
 		"JPY": 1,
 		"USD": 150,
 		"EUR": 163,
@@ -82,7 +83,7 @@ func TestToJPY(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := tt.sc.toJPY()
+			got := tt.sc.toJPY(rates)
 			if math.Abs(got-tt.wantJPY) > 0.01 {
 				t.Errorf("toJPY() = %f, want %f", got, tt.wantJPY)
 			}
@@ -91,7 +92,8 @@ func TestToJPY(t *testing.T) {
 }
 
 func TestWarnUnknownCurrencies(t *testing.T) {
-	setTestJPYRates(t,map[string]float64{"JPY": 1, "USD": 150})
+	t.Parallel()
+	rates := NewExchangeRates(map[string]float64{"JPY": 1, "USD": 150})
 	superChats := []superChat{
 		{Currency: "USD", Amount: 10},
 		{Currency: "XYZ", Amount: 5},
@@ -100,7 +102,7 @@ func TestWarnUnknownCurrencies(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	warnUnknownCurrencies(&buf, superChats)
+	warnUnknownCurrencies(&buf, superChats, rates)
 	out := buf.String()
 
 	if !strings.Contains(out, `"XYZ"`) {
@@ -115,14 +117,15 @@ func TestWarnUnknownCurrencies(t *testing.T) {
 }
 
 func TestWarnUnknownCurrencies_AllKnown(t *testing.T) {
-	setTestJPYRates(t,map[string]float64{"JPY": 1, "USD": 150})
+	t.Parallel()
+	rates := NewExchangeRates(map[string]float64{"JPY": 1, "USD": 150})
 	superChats := []superChat{
 		{Currency: "USD", Amount: 10},
 		{Currency: "JPY", Amount: 500},
 	}
 
 	var buf bytes.Buffer
-	warnUnknownCurrencies(&buf, superChats)
+	warnUnknownCurrencies(&buf, superChats, rates)
 	if buf.Len() != 0 {
 		t.Errorf("expected no warnings for known currencies, got: %q", buf.String())
 	}

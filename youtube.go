@@ -173,20 +173,30 @@ func extractContinuationByRecursive(jsonStr string) string {
 }
 
 // findKey は JSON 構造を再帰的に探索して指定キーの値を返す。
+// 深さ制限 (maxFindKeyDepth) でスタックオーバーフローを防ぐ。
+const maxFindKeyDepth = 50
+
 func findKey(v interface{}, key string) interface{} {
+	return findKeyDepth(v, key, 0)
+}
+
+func findKeyDepth(v interface{}, key string, depth int) interface{} {
+	if depth >= maxFindKeyDepth {
+		return nil
+	}
 	switch val := v.(type) {
 	case map[string]interface{}:
 		if found, ok := val[key]; ok {
 			return found
 		}
 		for _, child := range val {
-			if found := findKey(child, key); found != nil {
+			if found := findKeyDepth(child, key, depth+1); found != nil {
 				return found
 			}
 		}
 	case []interface{}:
 		for _, item := range val {
-			if found := findKey(item, key); found != nil {
+			if found := findKeyDepth(item, key, depth+1); found != nil {
 				return found
 			}
 		}
@@ -303,9 +313,11 @@ func extractPublishDate(html string) string {
 	}
 	t, err := time.Parse(time.RFC3339, raw)
 	if err != nil {
-		// RFC3339 でパースできない場合は先頭10文字を試す (YYYY-MM-DD)
+		// RFC3339 でパースできない場合は先頭10文字を YYYY-MM-DD として検証する
 		if len(raw) >= 10 {
-			return raw[:10]
+			if _, err := time.Parse("2006-01-02", raw[:10]); err == nil {
+				return raw[:10]
+			}
 		}
 		return ""
 	}

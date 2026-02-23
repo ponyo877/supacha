@@ -20,6 +20,8 @@ type adaptiveRateLimiter struct {
 	maxDelay     time.Duration // cap (e.g. 8s)
 }
 
+// onSuccess はリクエスト成功時にディレイを半減する。
+// currentDelay が 0 になったらそれ以上は減らさない。
 func (r *adaptiveRateLimiter) onSuccess() {
 	r.currentDelay /= 2
 }
@@ -49,13 +51,9 @@ func (r *adaptiveRateLimiter) wait(ctx context.Context) error {
 	}
 }
 
-type extractResult struct {
-	chats      []superChat
-	skipped    int
-	numActions int
-}
-
-func fetchAllSuperChats(ctx context.Context, client *http.Client, w io.Writer, initial *initialData, onProgress func(totalMessages int)) ([]superChat, error) {
+// fetchAllSuperChats はチャットリプレイの全ページからスーパーチャットを抽出する。
+// skipped は金額パース不能でスキップされたメッセージ数を返す。
+func fetchAllSuperChats(ctx context.Context, client *http.Client, initial *initialData, onProgress func(totalMessages int)) (superChats []superChat, skipped int, err error) {
 	all := make([]superChat, 0, 256)
 	continuation := initial.Continuation
 	totalMessages := 0
@@ -65,65 +63,27 @@ func fetchAllSuperChats(ctx context.Context, client *http.Client, w io.Writer, i
 		maxDelay:  8 * time.Second,
 	}
 
-	// Pipeline: run extraction concurrently with the next fetch
-	resultCh := make(chan extractResult, 1)
-	pendingExtract := false
-
-	collectPending := func() {
-		if !pendingExtract {
-			return
-		}
-		r := <-resultCh
-		all = append(all, r.chats...)
-		totalSkipped += r.skipped
-		totalMessages += r.numActions
-		if onProgress != nil {
-			onProgress(totalMessages)
-		}
-		pendingExtract = false
-	}
-
 	for continuation != "" {
 		if err := limiter.wait(ctx); err != nil {
-			collectPending()
-			return all, err
+			return all, totalSkipped, err
 		}
 		resp, next, err := fetchReplayPage(ctx, client, initial.APIKey, initial.ClientVersion, continuation, limiter)
 		if err != nil {
-			collectPending()
-			return all, fmt.Errorf("failed to fetch chat replay: %w", err)
+			return all, totalSkipped, fmt.Errorf("failed to fetch chat replay: %w", err)
 		}
 
-		// Collect previous extraction before starting a new one
-		collectPending()
-
-		// Start extraction in background while next fetch proceeds
-		pendingExtract = true
-		go func(r *replayResponse) {
-			defer func() {
-				if rv := recover(); rv != nil {
-					resultCh <- extractResult{}
-				}
-			}()
-			chats, skipped := extractSuperChats(r)
-			resultCh <- extractResult{
-				chats:      chats,
-				skipped:    skipped,
-				numActions: countActions(r),
-			}
-		}(resp)
+		chats, skippedPage := extractSuperChats(resp)
+		all = append(all, chats...)
+		totalSkipped += skippedPage
+		totalMessages += countActions(resp)
+		if onProgress != nil {
+			onProgress(totalMessages)
+		}
 
 		continuation = next
 	}
 
-	// Collect final extraction
-	collectPending()
-
-	if totalSkipped > 0 {
-		fmt.Fprintf(w, "Warning: %d chat messages could not be parsed and were skipped\n", totalSkipped)
-	}
-
-	return all, nil
+	return all, totalSkipped, nil
 }
 
 func fetchReplayPage(ctx context.Context, client *http.Client, apiKey, clientVersion, continuation string, limiter *adaptiveRateLimiter) (*replayResponse, string, error) {
@@ -149,16 +109,14 @@ func fetchReplayPage(ctx context.Context, client *http.Client, apiKey, clientVer
 	var lastErr error
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		if attempt > 0 {
-			wait := time.Duration(1<<uint(attempt-1)) * time.Second
-			timer := time.NewTimer(wait)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return nil, "", ctx.Err()
-			case <-timer.C:
+			// リトライ時は adaptiveRateLimiter のバックオフを使用する。
+			// 429 以外の一時エラーでもバックオフを増加させて統一的に管理する。
+			limiter.onRateLimited()
+			if err := limiter.wait(ctx); err != nil {
+				return nil, "", err
 			}
 		}
-		replay, retry, err := doReplayRequest(ctx, client, apiURL, jsonBody, limiter)
+		replay, retry, err := doReplayRequest(ctx, client, apiURL, jsonBody)
 		if err != nil {
 			lastErr = err
 			if retry {
@@ -166,6 +124,7 @@ func fetchReplayPage(ctx context.Context, client *http.Client, apiKey, clientVer
 			}
 			return nil, "", err
 		}
+		limiter.onSuccess()
 		next := nextContinuation(replay)
 		return replay, next, nil
 	}
@@ -173,7 +132,7 @@ func fetchReplayPage(ctx context.Context, client *http.Client, apiKey, clientVer
 	return nil, "", fmt.Errorf("failed after %d attempts: %w", maxAttempts, lastErr)
 }
 
-func doReplayRequest(ctx context.Context, client *http.Client, apiURL string, jsonBody []byte, limiter *adaptiveRateLimiter) (replay *replayResponse, retry bool, err error) {
+func doReplayRequest(ctx context.Context, client *http.Client, apiURL string, jsonBody []byte) (replay *replayResponse, retry bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, "POST", apiURL, bytes.NewReader(jsonBody))
 	if err != nil {
 		return nil, false, err
@@ -188,7 +147,6 @@ func doReplayRequest(ctx context.Context, client *http.Client, apiURL string, js
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusTooManyRequests {
-		limiter.onRateLimited()
 		return nil, true, fmt.Errorf("YouTube API returned HTTP %d", resp.StatusCode)
 	}
 
@@ -201,7 +159,6 @@ func doReplayRequest(ctx context.Context, client *http.Client, apiURL string, js
 	if err := dec.Decode(&result); err != nil {
 		return nil, false, fmt.Errorf("JSON parse error: %w", err)
 	}
-	limiter.onSuccess()
 	return &result, false, nil
 }
 

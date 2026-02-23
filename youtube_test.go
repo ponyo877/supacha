@@ -8,6 +8,7 @@ import (
 )
 
 func TestExtractVideoID(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		input   string
@@ -41,6 +42,7 @@ func TestExtractVideoID(t *testing.T) {
 }
 
 func TestExtractContinuation(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		html    string
@@ -111,6 +113,7 @@ func TestExtractContinuation(t *testing.T) {
 }
 
 func TestExtractYtInitialData(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		html    string
@@ -184,6 +187,7 @@ func TestExtractYtInitialData(t *testing.T) {
 }
 
 func TestFetchInitialData(t *testing.T) {
+	t.Parallel()
 	html := `<html><script>
 ytcfg.set({"INNERTUBE_API_KEY":"test_api_key","INNERTUBE_CONTEXT":{"client":{"clientVersion":"2.999"}}});
 </script><script>var ytInitialData = {"contents":{"twoColumnWatchNextResults":{"conversationBar":{"liveChatRenderer":{"continuations":[{"reloadContinuationData":{"continuation":"test_token"}}]}}}}};</script></html>`
@@ -217,6 +221,7 @@ ytcfg.set({"INNERTUBE_API_KEY":"test_api_key","INNERTUBE_CONTEXT":{"client":{"cl
 }
 
 func TestFetchInitialData_FallbackWithoutYtcfg(t *testing.T) {
+	t.Parallel()
 	// ytcfg.set がない場合は HTML 全体からフォールバックで抽出する
 	html := `<html><script>
 "INNERTUBE_API_KEY":"fallback_key","clientVersion":"3.000"
@@ -251,6 +256,7 @@ func TestFetchInitialData_FallbackWithoutYtcfg(t *testing.T) {
 }
 
 func TestFetchInitialData_HTTPError(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
@@ -271,6 +277,7 @@ func TestFetchInitialData_HTTPError(t *testing.T) {
 }
 
 func TestExtractPublishDate(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		html string
@@ -301,6 +308,11 @@ func TestExtractPublishDate(t *testing.T) {
 			`<meta itemprop="datePublished" content="2024-03-15 12:00:00">`,
 			"2024-03-15",
 		},
+		{
+			"invalid long string",
+			`<meta itemprop="datePublished" content="not-a-valid-date-string">`,
+			"",
+		},
 	}
 
 	for _, tt := range tests {
@@ -314,6 +326,7 @@ func TestExtractPublishDate(t *testing.T) {
 }
 
 func TestFindJSONObjectEnd(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		s    string
@@ -339,6 +352,7 @@ func TestFindJSONObjectEnd(t *testing.T) {
 }
 
 func TestExtractYtcfgBlock(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		html string
@@ -372,6 +386,7 @@ func TestExtractYtcfgBlock(t *testing.T) {
 }
 
 func TestExtractAPIKeyFromYtcfg(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		html string
@@ -406,6 +421,7 @@ func TestExtractAPIKeyFromYtcfg(t *testing.T) {
 }
 
 func TestExtractClientVersionFromYtcfg(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		html string

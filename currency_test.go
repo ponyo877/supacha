@@ -9,6 +9,7 @@ import (
 )
 
 func TestCurrencyDefsConsistency(t *testing.T) {
+	t.Parallel()
 	for code, def := range currencyDefs {
 		if sym, ok := currencyToSymbol[code]; !ok {
 			t.Errorf("currencyToSymbol missing code %q", code)
@@ -29,9 +30,19 @@ func TestCurrencyDefsConsistency(t *testing.T) {
 	if len(currencyToSymbol) != len(currencyDefs) {
 		t.Errorf("currencyToSymbol has %d entries, currencyDefs has %d", len(currencyToSymbol), len(currencyDefs))
 	}
+
+	// 各シンボルが一意であることを明示的に検証する
+	seen := make(map[string]string, len(currencyDefs))
+	for code, def := range currencyDefs {
+		if existing, ok := seen[def.Symbol]; ok {
+			t.Errorf("duplicate symbol %q: used by both %s and %s", def.Symbol, existing, code)
+		}
+		seen[def.Symbol] = code
+	}
 }
 
 func TestFormatAmount(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		currency string
@@ -58,8 +69,7 @@ func TestFormatAmount(t *testing.T) {
 }
 
 func TestFetchJPYRates(t *testing.T) {
-	setTestJPYRates(t, map[string]float64{"JPY": 1})
-
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"amount":1.0,"base":"JPY","date":"2024-01-15","rates":{"USD":0.00685,"EUR":0.00626,"KRW":9.0621}}`))
@@ -74,28 +84,28 @@ func TestFetchJPYRates(t *testing.T) {
 	})
 	client := &http.Client{Transport: transport}
 
-	err := fetchJPYRates(context.Background(), client, "2024-01-15")
+	rates, err := fetchJPYRates(context.Background(), client, "2024-01-15")
 	if err != nil {
 		t.Fatalf("fetchJPYRates() error = %v", err)
 	}
 
 	// JPY should always be 1
-	gotJPY, _ := getJPYRate("JPY")
+	gotJPY, _ := rates.GetJPYRate("JPY")
 	if gotJPY != 1 {
-		t.Errorf("getJPYRate(JPY) = %f, want 1", gotJPY)
+		t.Errorf("GetJPYRate(JPY) = %f, want 1", gotJPY)
 	}
 
 	// USD: 1/0.00685 ≈ 145.99
 	wantUSD := 1.0 / 0.00685
-	gotUSD, _ := getJPYRate("USD")
+	gotUSD, _ := rates.GetJPYRate("USD")
 	if math.Abs(gotUSD-wantUSD) > 0.01 {
-		t.Errorf("getJPYRate(USD) = %f, want ≈%f", gotUSD, wantUSD)
+		t.Errorf("GetJPYRate(USD) = %f, want ≈%f", gotUSD, wantUSD)
 	}
 
 	// KRW: 1/9.0621 ≈ 0.1103
 	wantKRW := 1.0 / 9.0621
-	gotKRW, _ := getJPYRate("KRW")
+	gotKRW, _ := rates.GetJPYRate("KRW")
 	if math.Abs(gotKRW-wantKRW) > 0.001 {
-		t.Errorf("getJPYRate(KRW) = %f, want ≈%f", gotKRW, wantKRW)
+		t.Errorf("GetJPYRate(KRW) = %f, want ≈%f", gotKRW, wantKRW)
 	}
 }

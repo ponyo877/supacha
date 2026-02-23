@@ -9,13 +9,18 @@ import (
 	"strings"
 )
 
+// Note: \d は Go の regexp では ASCII 数字 (0-9) のみにマッチする。
+// 全角数字 (０-９) やアラビア数字 (٠-٩) は通貨シンボル部分に誤認される可能性があるが、
+// YouTube Super Chat の金額は常に ASCII 数字を使用するため問題にならない。
 var (
 	prefixAmountRegex = regexp.MustCompile(`^([^\d\s,.\-]+)\s*([\d,]+\.?\d*)$`)
 	suffixAmountRegex = regexp.MustCompile(`^([\d,]+\.?\d*)\s*([^\d\s,.\-]+)$`)
 )
 
 // superChat はスーパーチャット1件を表す。
-// Amount は概算表示目的のため float64 を使用している。精密な金銭処理には不適切。
+// Amount は概算表示・ランキング目的のため float64 を使用している。
+// float64 の精度制限により、大量の少額チャットの合計で累積誤差が生じる可能性がある。
+// 厳密な金銭処理 (会計・決済等) には整数演算や math/big を使用すべき。
 type superChat struct {
 	Currency   string
 	Amount     float64
@@ -63,18 +68,18 @@ func matchAmountSuffix(text string) (symbol, number string, ok bool) {
 	return strings.TrimSpace(m[2]), m[1], true
 }
 
-func (sc superChat) toJPY() float64 {
-	rate, ok := getJPYRate(sc.Currency)
+func (sc superChat) toJPY(rates *ExchangeRates) float64 {
+	rate, ok := rates.GetJPYRate(sc.Currency)
 	if !ok {
 		return 0
 	}
 	return sc.Amount * rate
 }
 
-func warnUnknownCurrencies(w io.Writer, superChats []superChat) {
+func warnUnknownCurrencies(w io.Writer, superChats []superChat, rates *ExchangeRates) {
 	unknown := make(map[string]int)
 	for _, sc := range superChats {
-		if _, ok := getJPYRate(sc.Currency); !ok {
+		if _, ok := rates.GetJPYRate(sc.Currency); !ok {
 			unknown[sc.Currency]++
 		}
 	}

@@ -11,6 +11,7 @@ import (
 )
 
 func TestExtractSuperChats(t *testing.T) {
+	t.Parallel()
 	// ヘルパー
 	strPtr := func(s string) *paidRenderer {
 		return &paidRenderer{
@@ -99,6 +100,7 @@ func TestExtractSuperChats(t *testing.T) {
 }
 
 func TestExtractSuperChats_NilResponse(t *testing.T) {
+	t.Parallel()
 	resp := &replayResponse{}
 	chats, skipped := extractSuperChats(resp)
 	if chats != nil {
@@ -110,6 +112,7 @@ func TestExtractSuperChats_NilResponse(t *testing.T) {
 }
 
 func TestExtractSuperChats_UnparseableAmount(t *testing.T) {
+	t.Parallel()
 	resp := &replayResponse{
 		ContinuationContents: &continuationContents{
 			LiveChatContinuation: &liveChatContinuation{
@@ -146,6 +149,7 @@ func TestExtractSuperChats_UnparseableAmount(t *testing.T) {
 }
 
 func TestExtractSuperChats_InvalidOffset(t *testing.T) {
+	t.Parallel()
 	resp := &replayResponse{
 		ContinuationContents: &continuationContents{
 			LiveChatContinuation: &liveChatContinuation{
@@ -185,6 +189,7 @@ func TestExtractSuperChats_InvalidOffset(t *testing.T) {
 }
 
 func TestNextContinuation(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		resp *replayResponse
@@ -245,6 +250,7 @@ func TestNextContinuation(t *testing.T) {
 }
 
 func TestCountActions(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		resp *replayResponse
@@ -290,6 +296,7 @@ func TestCountActions(t *testing.T) {
 }
 
 func TestFetchReplayPage(t *testing.T) {
+	t.Parallel()
 	response := replayResponse{
 		ContinuationContents: &continuationContents{
 			LiveChatContinuation: &liveChatContinuation{
@@ -349,6 +356,7 @@ func TestFetchReplayPage(t *testing.T) {
 }
 
 func TestFetchReplayPage_HTTPError(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
@@ -369,6 +377,7 @@ func TestFetchReplayPage_HTTPError(t *testing.T) {
 }
 
 func TestBuildReplayURL(t *testing.T) {
+	t.Parallel()
 	got, err := buildReplayURL("test&key=injected")
 	if err != nil {
 		t.Fatalf("buildReplayURL() error = %v", err)
@@ -389,6 +398,7 @@ func TestBuildReplayURL(t *testing.T) {
 }
 
 func TestAdaptiveRateLimiter_OnSuccess(t *testing.T) {
+	t.Parallel()
 	r := &adaptiveRateLimiter{
 		currentDelay: 1 * time.Second,
 		baseDelay:    500 * time.Millisecond,
@@ -412,6 +422,7 @@ func TestAdaptiveRateLimiter_OnSuccess(t *testing.T) {
 }
 
 func TestAdaptiveRateLimiter_OnRateLimited(t *testing.T) {
+	t.Parallel()
 	r := &adaptiveRateLimiter{
 		baseDelay: 500 * time.Millisecond,
 		maxDelay:  8 * time.Second,
@@ -437,6 +448,7 @@ func TestAdaptiveRateLimiter_OnRateLimited(t *testing.T) {
 }
 
 func TestAdaptiveRateLimiter_Wait(t *testing.T) {
+	t.Parallel()
 	// Zero delay should return immediately
 	r := &adaptiveRateLimiter{}
 	ctx := context.Background()
@@ -455,4 +467,411 @@ func TestAdaptiveRateLimiter_Wait(t *testing.T) {
 	if err := r.wait(ctx); err == nil {
 		t.Error("wait() with cancelled context should return error")
 	}
+}
+
+// --- #13: fetchAllSuperChats テスト ---
+
+func TestFetchAllSuperChats_Pagination(t *testing.T) {
+	t.Parallel()
+
+	// 2ページ分のレスポンスを用意: page1 → page2(最終)
+	page1 := replayResponse{
+		ContinuationContents: &continuationContents{
+			LiveChatContinuation: &liveChatContinuation{
+				Actions: []replayAction{
+					{
+						ReplayChatItemAction: &replayChatItemAction{
+							VideoOffsetTimeMsec: "60000",
+							Actions: []innerAction{
+								{
+									AddChatItemAction: &addChatItemAction{
+										Item: chatItem{
+											LiveChatPaidMessageRenderer: &paidRenderer{
+												PurchaseAmountText: textRun{SimpleText: "$10.00"},
+												AuthorName:         textRun{SimpleText: "Alice"},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+				Continuations: []continuationWrapper{
+					{LiveChatReplayContinuationData: &continuationData{Continuation: "page2_token"}},
+				},
+			},
+		},
+	}
+	page2 := replayResponse{
+		ContinuationContents: &continuationContents{
+			LiveChatContinuation: &liveChatContinuation{
+				Actions: []replayAction{
+					{
+						ReplayChatItemAction: &replayChatItemAction{
+							VideoOffsetTimeMsec: "120000",
+							Actions: []innerAction{
+								{
+									AddChatItemAction: &addChatItemAction{
+										Item: chatItem{
+											LiveChatPaidMessageRenderer: &paidRenderer{
+												PurchaseAmountText: textRun{SimpleText: "¥500"},
+												AuthorName:         textRun{SimpleText: "Bob"},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+				// 次の continuation なし → ページネーション終了
+				Continuations: []continuationWrapper{},
+			},
+		},
+	}
+
+	callCount := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		callCount++
+		if callCount == 1 {
+			json.NewEncoder(w).Encode(page1)
+		} else {
+			json.NewEncoder(w).Encode(page2)
+		}
+	}))
+	defer server.Close()
+
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		req.URL.Scheme = "http"
+		req.URL.Host = server.Listener.Addr().String()
+		return http.DefaultTransport.RoundTrip(req)
+	})
+	client := &http.Client{Transport: transport}
+
+	initial := &initialData{
+		Continuation:  "page1_token",
+		APIKey:        "test_key",
+		ClientVersion: "2.999",
+	}
+
+	var progressCalls []int
+	chats, skipped, err := fetchAllSuperChats(context.Background(), client, initial, func(total int) {
+		progressCalls = append(progressCalls, total)
+	})
+	if err != nil {
+		t.Fatalf("fetchAllSuperChats() error = %v", err)
+	}
+	if skipped != 0 {
+		t.Errorf("skipped = %d, want 0", skipped)
+	}
+	if len(chats) != 2 {
+		t.Fatalf("got %d super chats, want 2", len(chats))
+	}
+	if chats[0].AuthorName != "Alice" || chats[0].Currency != "USD" {
+		t.Errorf("chats[0] = %+v, want Alice/USD", chats[0])
+	}
+	if chats[1].AuthorName != "Bob" || chats[1].Currency != "JPY" {
+		t.Errorf("chats[1] = %+v, want Bob/JPY", chats[1])
+	}
+	if callCount != 2 {
+		t.Errorf("server called %d times, want 2", callCount)
+	}
+	if len(progressCalls) != 2 {
+		t.Errorf("onProgress called %d times, want 2", len(progressCalls))
+	}
+}
+
+func TestFetchAllSuperChats_EmptyContinuation(t *testing.T) {
+	t.Parallel()
+
+	initial := &initialData{
+		Continuation:  "", // 空の continuation → ループに入らない
+		APIKey:        "test_key",
+		ClientVersion: "2.999",
+	}
+
+	chats, skipped, err := fetchAllSuperChats(context.Background(), nil, initial, nil)
+	if err != nil {
+		t.Fatalf("fetchAllSuperChats() error = %v", err)
+	}
+	if len(chats) != 0 {
+		t.Errorf("got %d chats, want 0", len(chats))
+	}
+	if skipped != 0 {
+		t.Errorf("skipped = %d, want 0", skipped)
+	}
+}
+
+func TestFetchAllSuperChats_ContextCancelled(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // 即キャンセル
+
+	// limiter.wait が 0 delay で通過する場合は fetchReplayPage に到達する。
+	// 確実にキャンセルをテストするため、server を用意する。
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// このハンドラには到達しないはず
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		req.URL.Scheme = "http"
+		req.URL.Host = server.Listener.Addr().String()
+		return http.DefaultTransport.RoundTrip(req)
+	})
+	client := &http.Client{Transport: transport}
+
+	initial := &initialData{
+		Continuation:  "token",
+		APIKey:        "key",
+		ClientVersion: "2.0",
+	}
+
+	_, _, err := fetchAllSuperChats(ctx, client, initial, nil)
+	if err == nil {
+		t.Fatal("expected error for cancelled context")
+	}
+}
+
+func TestFetchAllSuperChats_SkippedMessages(t *testing.T) {
+	t.Parallel()
+
+	resp := replayResponse{
+		ContinuationContents: &continuationContents{
+			LiveChatContinuation: &liveChatContinuation{
+				Actions: []replayAction{
+					{
+						ReplayChatItemAction: &replayChatItemAction{
+							VideoOffsetTimeMsec: "0",
+							Actions: []innerAction{
+								{
+									AddChatItemAction: &addChatItemAction{
+										Item: chatItem{
+											LiveChatPaidMessageRenderer: &paidRenderer{
+												PurchaseAmountText: textRun{SimpleText: "$5.00"},
+												AuthorName:         textRun{SimpleText: "OK"},
+											},
+										},
+									},
+								},
+								{
+									AddChatItemAction: &addChatItemAction{
+										Item: chatItem{
+											LiveChatPaidMessageRenderer: &paidRenderer{
+												PurchaseAmountText: textRun{SimpleText: "INVALID"},
+												AuthorName:         textRun{SimpleText: "Bad"},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+				Continuations: []continuationWrapper{},
+			},
+		},
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(resp)
+	}))
+	defer server.Close()
+
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		req.URL.Scheme = "http"
+		req.URL.Host = server.Listener.Addr().String()
+		return http.DefaultTransport.RoundTrip(req)
+	})
+	client := &http.Client{Transport: transport}
+
+	initial := &initialData{
+		Continuation:  "token",
+		APIKey:        "key",
+		ClientVersion: "2.0",
+	}
+
+	chats, skipped, err := fetchAllSuperChats(context.Background(), client, initial, nil)
+	if err != nil {
+		t.Fatalf("fetchAllSuperChats() error = %v", err)
+	}
+	if len(chats) != 1 {
+		t.Errorf("got %d chats, want 1", len(chats))
+	}
+	if skipped != 1 {
+		t.Errorf("skipped = %d, want 1", skipped)
+	}
+}
+
+// --- #14: doReplayRequest 429 リトライテスト ---
+
+func TestDoReplayRequest_429Retry(t *testing.T) {
+	t.Parallel()
+
+	_, retry, err := doReplayRequest_with429Server(t, http.StatusTooManyRequests)
+	if err == nil {
+		t.Fatal("expected error for 429")
+	}
+	if !retry {
+		t.Error("expected retry=true for 429")
+	}
+	if !strings.Contains(err.Error(), "429") {
+		t.Errorf("error should mention 429, got: %v", err)
+	}
+}
+
+func TestDoReplayRequest_500NoRetry(t *testing.T) {
+	t.Parallel()
+
+	_, retry, err := doReplayRequest_with429Server(t, http.StatusInternalServerError)
+	if err == nil {
+		t.Fatal("expected error for 500")
+	}
+	if retry {
+		t.Error("expected retry=false for 500")
+	}
+}
+
+func TestDoReplayRequest_Success(t *testing.T) {
+	t.Parallel()
+
+	resp := replayResponse{
+		ContinuationContents: &continuationContents{
+			LiveChatContinuation: &liveChatContinuation{
+				Actions: []replayAction{
+					{
+						ReplayChatItemAction: &replayChatItemAction{
+							VideoOffsetTimeMsec: "0",
+							Actions: []innerAction{
+								{
+									AddChatItemAction: &addChatItemAction{
+										Item: chatItem{
+											LiveChatPaidMessageRenderer: &paidRenderer{
+												PurchaseAmountText: textRun{SimpleText: "$1.00"},
+												AuthorName:         textRun{SimpleText: "User"},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(resp)
+	}))
+	defer server.Close()
+
+	apiURL := server.URL
+	result, retry, err := doReplayRequest(context.Background(), server.Client(), apiURL, []byte(`{}`))
+	if err != nil {
+		t.Fatalf("doReplayRequest() error = %v", err)
+	}
+	if retry {
+		t.Error("expected retry=false for success")
+	}
+	if result == nil {
+		t.Fatal("expected non-nil result")
+	}
+	lc := result.liveChatContinuation()
+	if lc == nil || len(lc.Actions) != 1 {
+		t.Errorf("expected 1 action, got %v", lc)
+	}
+}
+
+func TestFetchReplayPage_429RetryThenSuccess(t *testing.T) {
+	t.Parallel()
+
+	successResp := replayResponse{
+		ContinuationContents: &continuationContents{
+			LiveChatContinuation: &liveChatContinuation{
+				Actions: []replayAction{},
+				Continuations: []continuationWrapper{
+					{LiveChatReplayContinuationData: &continuationData{Continuation: "next"}},
+				},
+			},
+		},
+	}
+
+	callCount := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		callCount++
+		if callCount <= 2 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		json.NewEncoder(w).Encode(successResp)
+	}))
+	defer server.Close()
+
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		req.URL.Scheme = "http"
+		req.URL.Host = server.Listener.Addr().String()
+		return http.DefaultTransport.RoundTrip(req)
+	})
+	client := &http.Client{Transport: transport}
+
+	limiter := &adaptiveRateLimiter{
+		baseDelay: 1 * time.Millisecond, // テスト用に短縮
+		maxDelay:  10 * time.Millisecond,
+	}
+	resp, next, err := fetchReplayPage(context.Background(), client, "key", "2.0", "cont", limiter)
+	if err != nil {
+		t.Fatalf("fetchReplayPage() error = %v", err)
+	}
+	if next != "next" {
+		t.Errorf("next = %q, want %q", next, "next")
+	}
+	if resp == nil {
+		t.Fatal("expected non-nil response")
+	}
+	if callCount != 3 {
+		t.Errorf("server called %d times, want 3 (2 x 429, 1 x 200)", callCount)
+	}
+}
+
+func TestFetchReplayPage_ExhaustedRetries(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer server.Close()
+
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		req.URL.Scheme = "http"
+		req.URL.Host = server.Listener.Addr().String()
+		return http.DefaultTransport.RoundTrip(req)
+	})
+	client := &http.Client{Transport: transport}
+
+	limiter := &adaptiveRateLimiter{
+		baseDelay: 1 * time.Millisecond,
+		maxDelay:  10 * time.Millisecond,
+	}
+	_, _, err := fetchReplayPage(context.Background(), client, "key", "2.0", "cont", limiter)
+	if err == nil {
+		t.Fatal("expected error after exhausted retries")
+	}
+	if !strings.Contains(err.Error(), "failed after") {
+		t.Errorf("error should mention 'failed after', got: %v", err)
+	}
+}
+
+// doReplayRequest_with429Server はテスト用ヘルパー。指定ステータスコードを返すサーバーで doReplayRequest を呼ぶ。
+func doReplayRequest_with429Server(t *testing.T, statusCode int) (*replayResponse, bool, error) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(statusCode)
+	}))
+	defer server.Close()
+
+	return doReplayRequest(context.Background(), server.Client(), server.URL, []byte(`{}`))
 }

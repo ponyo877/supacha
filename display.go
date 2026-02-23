@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"math"
 	"sort"
 	"strings"
 )
@@ -17,10 +18,17 @@ type rankedEntry struct {
 	jpyValue float64
 }
 
-func printRanking(w io.Writer, superChats []superChat) {
+func superChatNoun(n int) string {
+	if n == 1 {
+		return "super chat"
+	}
+	return "super chats"
+}
+
+func printRanking(w io.Writer, superChats []superChat, rates *ExchangeRates) {
 	entries := make([]rankedEntry, len(superChats))
 	for i, sc := range superChats {
-		entries[i] = rankedEntry{sc, sc.toJPY()}
+		entries[i] = rankedEntry{sc, sc.toJPY(rates)}
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		return entries[i].jpyValue > entries[j].jpyValue
@@ -61,7 +69,7 @@ func printRanking(w io.Writer, superChats []superChat) {
 	fmt.Fprintln(w)
 }
 
-func printSummary(w io.Writer, superChats []superChat) {
+func printSummary(w io.Writer, superChats []superChat, rates *ExchangeRates) {
 	totals := make(map[string]float64)
 	counts := make(map[string]int)
 	currencyJPY := make(map[string]float64)
@@ -70,7 +78,7 @@ func printSummary(w io.Writer, superChats []superChat) {
 	for _, sc := range superChats {
 		totals[sc.Currency] += sc.Amount
 		counts[sc.Currency]++
-		jpyVal := sc.toJPY()
+		jpyVal := sc.toJPY(rates)
 		currencyJPY[sc.Currency] += jpyVal
 		totalJPY += jpyVal
 		if jpyVal == 0 && sc.Amount > 0 {
@@ -97,11 +105,11 @@ func printSummary(w io.Writer, superChats []superChat) {
 	totalCount := len(superChats)
 
 	// Total line
-	usdRate, hasUSD := getJPYRate("USD")
+	usdRate, hasUSD := rates.GetJPYRate("USD")
 	if !hasUSD || usdRate == 0 {
 		// USD レートがない場合は JPY 合計のみ表示
-		jpyStr := formatAmount("JPY", totalJPY)
-		fmt.Fprintf(w, "  Total: %d super chats (JPY: %s)\n", totalCount, jpyStr)
+		jpyStr := formatAmount("JPY", math.Round(totalJPY))
+		fmt.Fprintf(w, "  Total: %d %s (JPY: %s)\n", totalCount, superChatNoun(totalCount), jpyStr)
 		if unconvertedCount > 0 {
 			fmt.Fprintf(w, "  * %d chats excluded from total (unknown currency)\n", unconvertedCount)
 		}
@@ -126,16 +134,16 @@ func printSummary(w io.Writer, superChats []superChat) {
 	usdStr := formatAmount("USD", totalUSD)
 
 	if secondCurrency == "" {
-		fmt.Fprintf(w, "  Total: %d super chats (USD: %s)\n", totalCount, usdStr)
+		fmt.Fprintf(w, "  Total: %d %s (USD: %s)\n", totalCount, superChatNoun(totalCount), usdStr)
 	} else {
-		secondRate, _ := getJPYRate(secondCurrency)
+		secondRate, _ := rates.GetJPYRate(secondCurrency)
 		var secondTotal float64
 		if secondRate > 0 {
 			secondTotal = totalJPY / secondRate
 		}
 		secondStr := formatAmount(secondCurrency, secondTotal)
-		fmt.Fprintf(w, "  Total: %d super chats (USD: %s, %s: %s)\n",
-			totalCount, usdStr, secondCurrency, secondStr)
+		fmt.Fprintf(w, "  Total: %d %s (USD: %s, %s: %s)\n",
+			totalCount, superChatNoun(totalCount), usdStr, secondCurrency, secondStr)
 	}
 
 	if unconvertedCount > 0 {
