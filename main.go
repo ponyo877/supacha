@@ -39,6 +39,15 @@ func main() {
 		os.Exit(1)
 	}
 
+	rateDate := initial.PublishDate
+	if rateDate == "" {
+		rateDate = time.Now().Format("2006-01-02")
+	}
+	fmt.Fprintf(os.Stderr, "Fetching exchange rates (%s)...\n", rateDate)
+	if err := fetchJPYRates(ctx, client, rateDate); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: %v (ranking will not include JPY conversion)\n", err)
+	}
+
 	fmt.Fprint(os.Stderr, "Fetching chat replay...")
 	superChats, err := fetchAllSuperChats(ctx, client, os.Stderr, initial, func(total int) {
 		fmt.Fprintf(os.Stderr, "\rFetching chat replay... (%d messages processed)", total)

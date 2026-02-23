@@ -1,6 +1,12 @@
 package main
 
-import "testing"
+import (
+	"context"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
 
 func TestCurrencyDefsConsistency(t *testing.T) {
 	for code, def := range currencyDefs {
@@ -15,12 +21,6 @@ func TestCurrencyDefsConsistency(t *testing.T) {
 		} else if got != code {
 			t.Errorf("symbolToCurrency[%q] = %q, want %q", def.Symbol, got, code)
 		}
-
-		if rate, ok := jpyRates[code]; !ok {
-			t.Errorf("jpyRates missing code %q", code)
-		} else if rate != def.JPYRate {
-			t.Errorf("jpyRates[%q] = %f, want %f", code, rate, def.JPYRate)
-		}
 	}
 
 	if len(symbolToCurrency) != len(currencyDefs) {
@@ -28,9 +28,6 @@ func TestCurrencyDefsConsistency(t *testing.T) {
 	}
 	if len(currencyToSymbol) != len(currencyDefs) {
 		t.Errorf("currencyToSymbol has %d entries, currencyDefs has %d", len(currencyToSymbol), len(currencyDefs))
-	}
-	if len(jpyRates) != len(currencyDefs) {
-		t.Errorf("jpyRates has %d entries, currencyDefs has %d", len(jpyRates), len(currencyDefs))
 	}
 }
 
@@ -57,5 +54,46 @@ func TestFormatAmount(t *testing.T) {
 				t.Errorf("formatAmount(%q, %f) = %q, want %q", tt.currency, tt.amount, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestFetchJPYRates(t *testing.T) {
+	old := jpyRates
+	t.Cleanup(func() { jpyRates = old })
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"amount":1.0,"base":"JPY","date":"2024-01-15","rates":{"USD":0.00685,"EUR":0.00626,"KRW":9.0621}}`))
+	}))
+	defer server.Close()
+
+	// fetchJPYRates はURLをハードコードしているので、transportでリダイレクト
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		req.URL.Scheme = "http"
+		req.URL.Host = server.Listener.Addr().String()
+		return http.DefaultTransport.RoundTrip(req)
+	})
+	client := &http.Client{Transport: transport}
+
+	err := fetchJPYRates(context.Background(), client, "2024-01-15")
+	if err != nil {
+		t.Fatalf("fetchJPYRates() error = %v", err)
+	}
+
+	// JPY should always be 1
+	if jpyRates["JPY"] != 1 {
+		t.Errorf("jpyRates[JPY] = %f, want 1", jpyRates["JPY"])
+	}
+
+	// USD: 1/0.00685 ≈ 145.99
+	wantUSD := 1.0 / 0.00685
+	if math.Abs(jpyRates["USD"]-wantUSD) > 0.01 {
+		t.Errorf("jpyRates[USD] = %f, want ≈%f", jpyRates["USD"], wantUSD)
+	}
+
+	// KRW: 1/9.0621 ≈ 0.1103
+	wantKRW := 1.0 / 9.0621
+	if math.Abs(jpyRates["KRW"]-wantKRW) > 0.001 {
+		t.Errorf("jpyRates[KRW] = %f, want ≈%f", jpyRates["KRW"], wantKRW)
 	}
 }

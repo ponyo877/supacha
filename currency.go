@@ -1,29 +1,37 @@
 package main
 
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"regexp"
+)
+
 type currencyDef struct {
 	Symbol      string
-	JPYRate     float64
 	ZeroDecimal bool
 }
 
-// currencyDefs は概算の為替レート定義。正確なレートではなく、おおよその目安として使用する。
+// currencyDefs は通貨のシンボルと表示設定を定義する。
 var currencyDefs = map[string]currencyDef{
-	"USD": {"$", 150, false},
-	"EUR": {"€", 163, false},
-	"JPY": {"¥", 1, true}, // ¥ は CNY(中国元) でも使用されるが、YouTube Super Chat では JPY として扱う
-	"GBP": {"£", 190, false},
-	"INR": {"₹", 1.8, false},
-	"KRW": {"₩", 0.11, true},
-	"CAD": {"CA$", 108, false},
-	"AUD": {"A$", 97, false},
-	"HKD": {"HK$", 19, false},
-	"TWD": {"NT$", 4.6, false},
-	"BRL": {"R$", 26, false},
-	"MXN": {"MX$", 7.4, false},
-	"NZD": {"NZ$", 89, false},
-	"PHP": {"₱", 2.6, false},
-	"ILS": {"₪", 41, false},
-	"THB": {"฿", 4.3, false},
+	"USD": {"$", false},
+	"EUR": {"€", false},
+	"JPY": {"¥", true}, // ¥ は CNY(中国元) でも使用されるが、YouTube Super Chat では JPY として扱う
+	"GBP": {"£", false},
+	"INR": {"₹", false},
+	"KRW": {"₩", true},
+	"CAD": {"CA$", false},
+	"AUD": {"A$", false},
+	"HKD": {"HK$", false},
+	"TWD": {"NT$", false},
+	"BRL": {"R$", false},
+	"MXN": {"MX$", false},
+	"NZD": {"NZ$", false},
+	"PHP": {"₱", false},
+	"ILS": {"₪", false},
+	"THB": {"฿", false},
 }
 
 // 以下のマップは init() で一度だけ初期化され、以降は読み取り専用として扱う。
@@ -36,12 +44,56 @@ var (
 func init() {
 	symbolToCurrency = make(map[string]string, len(currencyDefs))
 	currencyToSymbol = make(map[string]string, len(currencyDefs))
-	jpyRates = make(map[string]float64, len(currencyDefs))
 	for code, def := range currencyDefs {
 		symbolToCurrency[def.Symbol] = code
 		currencyToSymbol[code] = def.Symbol
-		jpyRates[code] = def.JPYRate
 	}
+	// fetchJPYRates が失敗しても JPY だけは変換できるようにしておく
+	jpyRates = map[string]float64{"JPY": 1}
+}
+
+type frankfurterResponse struct {
+	Rates map[string]float64 `json:"rates"`
+}
+
+var dateRegex = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+
+// fetchJPYRates は Frankfurter API から指定日の為替レートを取得し、jpyRates を構築する。
+// レスポンスは 1JPY あたりの各通貨レートなので、逆数を取って「1通貨 = N JPY」に変換する。
+func fetchJPYRates(ctx context.Context, client *http.Client, date string) error {
+	if !dateRegex.MatchString(date) {
+		return fmt.Errorf("invalid date format: %q (expected YYYY-MM-DD)", date)
+	}
+	url := fmt.Sprintf("https://api.frankfurter.dev/v1/%s?base=JPY", date)
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return err
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("exchange rate API request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("exchange rate API returned HTTP %d", resp.StatusCode)
+	}
+
+	var result frankfurterResponse
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); err != nil {
+		return fmt.Errorf("exchange rate API response parse error: %w", err)
+	}
+
+	rates := make(map[string]float64, len(result.Rates)+1)
+	rates["JPY"] = 1
+	for code, rate := range result.Rates {
+		if rate > 0 {
+			rates[code] = 1 / rate
+		}
+	}
+	jpyRates = rates
+	return nil
 }
 
 func formatAmount(currency string, amount float64) string {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 )
 
 const (
@@ -20,12 +21,14 @@ var (
 	apiKeyRegex        = regexp.MustCompile(`"INNERTUBE_API_KEY"\s*:\s*"([^"]+)"`)
 	clientVersionRegex = regexp.MustCompile(`"clientVersion"\s*:\s*"([^"]+)"`)
 	continuationRegex  = regexp.MustCompile(`"continuation"\s*:\s*"([^"]+)"`)
+	datePublishedRegex = regexp.MustCompile(`itemprop="datePublished"\s+content="([^"]+)"`)
 )
 
 type initialData struct {
 	Continuation  string
 	APIKey        string
 	ClientVersion string
+	PublishDate   string // "YYYY-MM-DD" format; empty if not found
 }
 
 func extractVideoID(rawURL string) (string, error) {
@@ -80,10 +83,13 @@ func fetchInitialData(ctx context.Context, client *http.Client, videoID string) 
 		return nil, err
 	}
 
+	publishDate := extractPublishDate(html)
+
 	return &initialData{
 		Continuation:  continuation,
 		APIKey:        apiKey,
 		ClientVersion: clientVersion,
+		PublishDate:   publishDate,
 	}, nil
 }
 
@@ -131,6 +137,22 @@ func extractYtInitialData(html string) (string, error) {
 		}
 	}
 	return rest[:end], nil
+}
+
+func extractPublishDate(html string) string {
+	raw := extractFirst(datePublishedRegex, html)
+	if raw == "" {
+		return ""
+	}
+	t, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		// RFC3339 でパースできない場合は先頭10文字を試す (YYYY-MM-DD)
+		if len(raw) >= 10 {
+			return raw[:10]
+		}
+		return ""
+	}
+	return t.Format("2006-01-02")
 }
 
 func extractFirst(re *regexp.Regexp, s string) string {

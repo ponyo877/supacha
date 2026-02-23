@@ -187,3 +187,46 @@ func TestFetchInitialData_HTTPError(t *testing.T) {
 		t.Fatal("expected error for HTTP 404")
 	}
 }
+
+func TestExtractPublishDate(t *testing.T) {
+	tests := []struct {
+		name string
+		html string
+		want string
+	}{
+		{
+			"RFC3339 format",
+			`<meta itemprop="datePublished" content="2024-03-15T00:00:00+09:00">`,
+			"2024-03-15",
+		},
+		{
+			"YYYY-MM-DD format",
+			`<meta itemprop="datePublished" content="2024-03-15">`,
+			"2024-03-15",
+		},
+		{
+			"no datePublished",
+			`<html><body>no date</body></html>`,
+			"",
+		},
+		{
+			"short content value",
+			`<meta itemprop="datePublished" content="abc">`,
+			"",
+		},
+		{
+			"long non-RFC3339 string",
+			`<meta itemprop="datePublished" content="2024-03-15 12:00:00">`,
+			"2024-03-15",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := extractPublishDate(tt.html)
+			if got != tt.want {
+				t.Errorf("extractPublishDate() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
